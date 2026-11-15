@@ -1,3 +1,5 @@
+> **Superseded, see vizneoprojects/motethansen** (`product-backlog.md`: the only backlog for this project, 2026-11-15). Kept as history only; do not update this file.
+
 # Sprint 3 — Writing Feed Reliability & Dynamic LinkedIn
 
 **Dates:** 2026-07-16

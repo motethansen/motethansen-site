@@ -1,3 +1,5 @@
+> **Superseded, see vizneoprojects/motethansen** (`product-backlog.md`: the only backlog for this project, 2026-11-15). Kept as history only; do not update this file.
+
 # motethansen-site — Backlog
 _Last updated: 2026-07-20_
 

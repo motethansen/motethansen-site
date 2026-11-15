@@ -3,7 +3,7 @@
 ## What this repo is
 Personal website for **Michael Motet Hansen** (motethansen.com, resume at michael.motethansen.com) on **Cloudflare Pages**, plus
 the **shared articles service** (Worker `motethansen-articles`) that also serves **vizneo.com**. Articles are written in the web
-editor at `/admin`; Substack posts are pulled hourly by the thinkpad. LinkedIn is no longer used (it challenges every
+editor at `/admin`; Substack posts are pulled every 10 minutes by the thinkpad. LinkedIn is no longer used (it challenges every
 non-browser client since 2026-11-13); the 9 old LinkedIn articles are kept as linked-out entries.
 
 ## Repo structure
@@ -67,7 +67,7 @@ Pages serves the **home page with 200 for unknown paths** (no 404.html), so catc
 Python `urllib` with its default User-Agent gets 403 from Cloudflare here; always send a browser-like UA to the site's own endpoints.
 
 ## Tests
-`node --test tests/` (47 incl. security rules; mutation-check new ones) and `python -m pytest scripts`. UI behaviour needs a real browser:
+`node --test tests/` (62 incl. security rules; mutation-check new ones) and `python -m pytest scripts` (6; pyenv 3.10.13 has pytest). UI behaviour needs a real browser:
 pyenv 3.10.13 Playwright with `executable_path` of a cached `chromium_headless_shell`; the admin CSP forbids string `wait_for_function`
 (poll instead); mint a short-lived session cookie with `signSession` rather than typing the password; macOS `End` scrolls, use Meta+ArrowDown.
 
@@ -87,3 +87,10 @@ Left over from the retired feed pipeline (harmless, can be deleted): `writing-fe
 - **Dev machines are for development only**; production work runs on a droplet or in Cloudflare. The one exception is the Substack pull,
   which needs a non-Cloudflare IP and runs on the thinkpad (fleet server).
 - **Droplet 188.166.215.225 (WD-Ubuntu)** used to run the LinkedIn sync; its timers are disabled and its `/opt/motethansen-site` checkout is unused.
+
+## Project records (vizneoprojects)
+- Stories and status for this project live only in ~/Projects/github/techstartups/vizneoprojects/motethansen/product-backlog.md (IDs MH-nnn). Keep no backlog, plan or progress file in this repo.
+- Before work: git -C ~/Projects/github/techstartups/vizneoprojects pull --ff-only, then find the story. No story? Ask Michael to have the desk register it; never invent or reuse an ID.
+- When you start, review or finish a story, edit its one existing row: 🔵 planned · 🏃 in progress · 🔍 in review · ✅ done · 🚧 blocked · ⛔ superseded · ❌ cancelled, with the date. ✅ needs evidence (merged PR URL, test output or an observed production response); otherwise 🔍. Never add a second row for an ID.
+- Commit that one file by name (never git add -A), git pull --rebase, git push. No secrets, only credential names.
+- Do not edit sprint-NN.md files whose front matter says owner: dis-agent. Full rules: vizneoprojects/_scrum/CONVENTIONS.md and DEVELOPMENT-STRUCTURE.md.

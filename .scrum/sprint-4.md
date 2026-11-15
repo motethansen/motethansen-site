@@ -1,3 +1,5 @@
+> **Superseded, see vizneoprojects/motethansen** (`product-backlog.md`: the only backlog for this project, 2026-11-15). Kept as history only; do not update this file.
+
 # Sprint 4 — LinkedIn Scraper Go-Live (Dockerised Droplet)
 
 **Dates:** 2026-07-20 → **execution day: Friday 2026-07-24**

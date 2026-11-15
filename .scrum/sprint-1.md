@@ -1,3 +1,5 @@
+> **Superseded, see vizneoprojects/motethansen** (`product-backlog.md`: the only backlog for this project, 2026-11-15). Kept as history only; do not update this file.
+
 # Sprint 1 — Initial Build & Deployment
 **Date:** 2026-05-09
 **Agent:** Claude Sonnet 4.6 (Claude Code)
