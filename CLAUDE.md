@@ -79,7 +79,7 @@ pyenv 3.10.13 Playwright with `executable_path` of a cached `chromium_headless_s
 Left over from the retired feed pipeline (harmless, can be deleted): `writing-feed-v4`, `feed-src-v1:*`, `feed-status-v1`, `linkedin-posts-v1`.
 
 ## Environment (Pages dashboard)
-`RESEND_API_KEY`, `RESEND_FROM_EMAIL` (noreply@vizneo.com), `MOTETHANSEN_TURNSTILE_SECRET` for the contact form. Local `.env` is gitignored.
+`RESEND_API_KEY`, `RESEND_FROM_EMAIL` (noreply@vizneo.com), `MOTETHANSEN_TURNSTILE_SECRET` for the contact form (required: with no secret `/api/contact` answers 503; `shared/turnstile.js` also checks the action `contact`/`resume` and our hostnames, optional override `TURNSTILE_HOSTNAMES`). Local `.env` is gitignored.
 
 ## Key design decisions
 - **ASSETS.fetch() rewrite** in middleware, not a 301, so `michael.motethansen.com` serves `/resume/` without changing the URL.

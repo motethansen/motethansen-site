@@ -821,7 +821,7 @@
           <label class="cf-label" for="rc-msg">Message</label>
           <textarea class="cf-input cf-ta" id="rc-msg" name="message" rows="4" placeholder="What would you like to discuss?" required></textarea>
         </div>
-        <div class="cf-turnstile" data-sitekey="0x4AAAAAADQVbWt6YPm-aCnL" data-theme="light"></div>
+        <div class="cf-turnstile" data-sitekey="0x4AAAAAADQVbWt6YPm-aCnL" data-action="resume" data-theme="light"></div>
         <div class="cf-footer">
           <button class="cf-btn" type="submit" id="rc-submit">Send message</button>
           <span class="cf-status" id="rc-status" aria-live="polite"></span>
@@ -903,7 +903,10 @@
       } catch {
         status.textContent = 'Something went wrong. Please try again.';
         status.className = 'cf-status cf-err';
-      } finally { btn.disabled = false; btn.textContent = 'Send message'; }
+      } finally {
+        btn.disabled = false; btn.textContent = 'Send message';
+        if (window.turnstile) window.turnstile.reset(); // a token works once: get a fresh one for the next try
+      }
     });
   </script>
 
