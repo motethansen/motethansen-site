@@ -230,7 +230,7 @@
               <label class="form-label" for="cf-message">Message</label>
               <textarea class="form-input form-textarea" id="cf-message" name="message" rows="5" placeholder="What would you like to discuss?" required></textarea>
             </div>
-            <div class="cf-turnstile" data-sitekey="0x4AAAAAADQVbWt6YPm-aCnL" data-theme="light"></div>
+            <div class="cf-turnstile" data-sitekey="0x4AAAAAADQVbWt6YPm-aCnL" data-action="contact" data-theme="light"></div>
             <div class="form-footer">
               <button class="button button--primary" type="submit" id="cf-submit">Send message</button>
               <p class="form-status" id="form-status" aria-live="polite"></p>
@@ -406,6 +406,7 @@
       } finally {
         btn.disabled = false;
         btn.textContent = 'Send message';
+        if (window.turnstile) window.turnstile.reset(); // a token works once: get a fresh one for the next try
       }
     });
   </script>

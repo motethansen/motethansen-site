@@ -2,17 +2,23 @@
  * POST /api/contact — contact form handler
  * Sends via Resend using RESEND_API_KEY + RESEND_FROM_EMAIL env vars
  * (set in Cloudflare Pages → Settings → Environment Variables).
- * Turnstile verification uses MOTETHANSEN_TURNSTILE_SECRET.
+ * Turnstile verification (shared/turnstile.js) uses MOTETHANSEN_TURNSTILE_SECRET and is required: no secret, no form.
  */
 
+import { verifyTurnstile, allowedHostnames } from "../../shared/turnstile.js";
+
 const RECIPIENT = "hansenmichaelmotet@gmail.com";
+// One action per widget surface: the landing page and the resume page (data-action in their markup).
+const TURNSTILE_ACTIONS = ["contact", "resume"];
 
 export async function onRequestPost({ request, env }) {
   let name, email, message, source, turnstileToken;
 
   const ct = request.headers.get("content-type") || "";
   if (ct.includes("application/json")) {
-    ({ name, email, message, source, turnstileToken } = await request.json());
+    const body = await request.json();
+    ({ name, email, message, source } = body);
+    turnstileToken = body.turnstileToken ?? body["cf-turnstile-response"];
   } else {
     const fd = await request.formData();
     name           = fd.get("name");
@@ -32,21 +38,19 @@ export async function onRequestPost({ request, env }) {
     return jsonResponse({ success: false, error: "Invalid email address." }, 400);
   }
 
-  // Turnstile verification
-  const turnstileSecret = env.MOTETHANSEN_TURNSTILE_SECRET;
-  if (turnstileSecret) {
-    if (!turnstileToken) {
-      return jsonResponse({ success: false, error: "Security check required." }, 400);
-    }
-    const verify = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ secret: turnstileSecret, response: turnstileToken }),
-    });
-    const result = await verify.json();
-    if (!result.success) {
-      return jsonResponse({ success: false, error: "Security check failed. Please try again." }, 400);
-    }
+  // Turnstile verification. Fails closed: with no secret configured the form is off, never open.
+  const check = await verifyTurnstile({
+    secret: env.MOTETHANSEN_TURNSTILE_SECRET,
+    token: turnstileToken,
+    ip: request.headers.get("CF-Connecting-IP"),
+    actions: TURNSTILE_ACTIONS,
+    hostnames: allowedHostnames(env),
+  });
+  if (!check.ok) {
+    if (check.reason === "no-secret") console.error("[contact] MOTETHANSEN_TURNSTILE_SECRET is not set; refusing submissions");
+    if (check.reason === "no-token") return jsonResponse({ success: false, error: "Security check required." }, 400);
+    if (check.reason === "rejected") return jsonResponse({ success: false, error: "Security check failed. Please try again." }, 403);
+    return jsonResponse({ success: false, error: "The contact form is temporarily unavailable. Please try again later." }, 503);
   }
 
   // Send via Resend
