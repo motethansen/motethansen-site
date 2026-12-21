@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "description": "Shared article service for motethansen.com and vizneo.com: D1 + R2, Markdown editor API, public article pages",
+  "scripts": {
+    "test": "node --test ../../tests/"
+  },
   "dependencies": {
     "markdown-it": "^14.1.0"
   }
