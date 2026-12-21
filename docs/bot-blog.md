@@ -72,7 +72,7 @@ not changed.
 
 ## 4. Data model
 
-Two new D1 tables, added by a new migration. They are separate from `articles`, so `/writing`, its RSS and its JSON cannot pick up bot posts.
+Three new D1 tables, added by a new migration. They are separate from `articles`, so `/writing`, its RSS and its JSON cannot pick up bot posts.
 The migration only adds; it changes no existing table. Times are `INTEGER` epoch values in the same unit as `articles`.
 
 ### `bot_posts`
@@ -122,6 +122,17 @@ The migration only adds; it changes no existing table. Times are `INTEGER` epoch
 
 The snapshot and the served copy are separate so that a new image from molbot cannot change a published page.
 
+### `bot_failures`
+
+| Column | Type |
+|---|---|
+| `src_slug` | TEXT PRIMARY KEY |
+| `fail_count` | INTEGER NOT NULL (failed attempts since the last success) |
+| `last_checked_at` | INTEGER NOT NULL (time of the latest failed attempt) |
+
+One record per index slug whose post failed to fetch or validate, whether or not a `bot_posts` row holds that slug. A successful read of the
+slug deletes it. It is used only to order the queue (section 9) and to show the owner what is failing.
+
 ### Slugs
 
 - `molbot_id` is the identity. A renamed source slug with the same id is the same post.
@@ -142,9 +153,10 @@ The snapshot and the served copy are separate so that a new image from molbot ca
 | Withdrawn (section 6) | `published` becomes `unpublished`; a draft stays a draft. Set `withdrawn_at`. Row and edits are kept |
 | Withdrawn item reappears | Clear `withdrawn_at` and `missing_runs`; never republish automatically |
 | Failed or empty listing | No state change |
-| Failed or invalid post | Skip it with a warning; its row is not changed |
+| Failed or invalid post | Skip it with a warning; its row, if any, is not changed. Add 1 to `fail_count` and set `last_checked_at` in `bot_failures` |
 
-Ingest never sets `published`. Only the owner publishes.
+Ingest never sets `published`. Only the owner publishes. A slug that failed earlier and now reads as valid follows the rules above, so one
+with a new id is inserted as `draft`.
 
 ## 6. Withdrawal
 
@@ -157,12 +169,13 @@ A post counts as missing when its `src_slug` is not in the index. The guard, all
 |---|---|
 | Listing complete | `index.json` fetched with status 200, parsed, and valid against `post-index.v1`, except that an entry may omit `approved_at` for a draft |
 | Listing non-empty | At least one entry |
-| No unread new slugs | Every slug in the index that no row holds was read this run (it may be a rename) |
+| No unread new slugs | After this run's reads, a row holds every slug in the index. A slug with no row, including a failed one, is unread (it may be a rename) |
 | Consecutive runs | Missing in **3** qualifying runs in a row; reappearing resets the count |
 | Share cap | At most **25%** of published posts (minimum 1) unpublished in one run; if more qualify, unpublish none, log it, and leave it to the owner |
 
 A non-qualifying run changes no count. Consequences: a real withdrawal takes 12 to 18 hours to apply, and withdrawing every post (an empty
-index) never applies automatically. In both cases the owner can unpublish by hand at once.
+index) never applies automatically. A listed slug that has no row and keeps failing also stops automatic withdrawal until it reads as valid
+or leaves the index. In all these cases the owner can unpublish by hand at once.
 
 ## 7. Wording
 
@@ -187,8 +200,17 @@ The page uses these strings, not the feed's `ai_label`, `disclaimer` and `author
 
 ## 9. Schedule and limits
 
-Cron: `17 */6 * * *` (every 6 hours, UTC). Per run: at most **8 posts**, new slugs first, then the oldest `last_checked_at`. The index has no
-content hash, so changes are found by reading posts again in rotation.
+Cron: `17 */6 * * *` (every 6 hours, UTC). Per run: at most **8 posts**. The index has no content hash, so changes are found by reading posts
+again in rotation.
+
+A slug's queue time is `last_checked_at` from its `bot_failures` record if it has one, otherwise from its row. A **new** slug has neither. The
+run picks index slugs in this order:
+
+1. Up to 4 slugs that a row holds, oldest queue time first. This share is guaranteed to existing posts.
+2. New slugs, in the places left.
+3. Any places still left go to the other unpicked slugs, with or without a row, oldest queue time first.
+
+A failed slug is therefore no longer new: it waits its turn like any other, and a failing existing post moves to the back of the queue.
 
 Assumed limit (Workers Free plan, the stricter case; check it when implementing): 50 external subrequests and 50 D1 queries per invocation.
 The sum below stays under 50 even with both counted together.
@@ -197,13 +219,15 @@ The sum below stays under 50 even with both counted together.
 |---|---|---|
 | Read the listing (`index.json`) | 1 | 0 |
 | Read existing rows | 0 | 1 |
+| Read failure records | 0 | 1 |
 | Up to 8 posts, one get each | 8 | 8 |
 | Up to 8 images, one get each | 8 | 8 |
+| Delete failure records of posts read successfully (one statement) | 0 | 1 |
 | Withdrawal bookkeeping | 0 | 3 |
-| **Total (worst case)** | **17** | **20** |
+| **Total (worst case)** | **17** | **22** |
 
-17 + 20 = 37, leaving 13 spare. There are no retries within a run; the next run tries again. The bucket is not enumerated: the index is the
-listing.
+A failed post uses its one statement for the failure record instead of a row write. 17 + 22 = 39, leaving 11 spare. There are no retries
+within a run; the next run tries again. The bucket is not enumerated: the index is the listing.
 
 Access (gate G5): a dedicated **read-only** object-store key, limited to this site's prefix, in region `ap-southeast-1`. It is held as Worker
 secret bindings named `MOLBOT_S3_ACCESS_KEY_ID` and `MOLBOT_S3_SECRET_ACCESS_KEY`; location settings use `MOLBOT_S3_ENDPOINT`,
