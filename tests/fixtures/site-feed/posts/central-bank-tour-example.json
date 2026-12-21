@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "example-1",
+  "slug": "central-bank-tour-example",
+  "title": "From Policy Hikes to Paper Redesigns: A Global Tour of Central Bank Action",
+  "summary": "A Fed rate move, a Basel scorecard for Hong Kong, an RBI liquidity auction and new euro banknotes. Example data, not a published post.",
+  "excerpt": "Central banking often feels like a study in contrasts. On any given week, monetary authorities and international regulators operate across vastly different horizons—reacting to immediate price pressures in real time, calibrating daily market liquidity, and quietly setting banking and currency standards that will shape the financial landscape for decades.",
+  "body_markdown": "Central banking often feels like a study in contrasts. On any given week, monetary authorities and international regulators operate across vastly different horizons—reacting to immediate price pressures in real time, calibrating daily market liquidity, and quietly setting banking and currency standards that will shape the financial landscape for decades.\n\nToday’s dispatches provide a textbook example of that dynamic. From a unanimous interest rate hike in Washington to regulatory scorecards in Basel, short-term liquidity management in Mumbai, and a major aesthetic overhaul in Frankfurt, here is what central banks are doing and why it matters.\n\n### The Fed Hikes Rates as Inflation Lingers\n\nIn Washington, the Federal Open Market Committee (FOMC) decided by a unanimous 12-0 vote to lift the target range for the federal funds rate by 25 basis points, establishing a new range of 4 to 4-1/4 percent [1].\n\nThe policy statement painted a picture of an economy that is expanding at a strong pace [1]. Despite elevated uncertainty linked in part to geopolitical developments, domestic spending has remained resilient [1]. The Fed also highlighted strong productivity growth, robust capital investment, and job gains that have managed to keep pace with the workforce, leaving the unemployment rate little changed [1].\n\n**Why it matters:** The Fed’s tightening move underlines that price stability remains an unfinished job. With inflation continuing to run at elevated levels, the Committee framed the rate hike as a necessary step to support a timely return to its 2 percent objective [1]. At the same time, the Fed affirmed that it will keep its policy of maintaining ample reserves in the banking system, balancing monetary restraint with systemic liquidity stability [1].\n\n### Hong Kong Secures Top Marks on Basel III Standards\n\nTurning to global banking regulation, the Basel Committee on Banking Supervision (BCBS) announced that Hong Kong SAR has been assessed as \"compliant\"—the highest possible overall rating—in its implementation of Basel III risk-weighted asset standards for credit and operational risk [2].\n\nThe findings were published as part of the Committee’s Regulatory Consistency Assessment Programme (RCAP), which examines whether member jurisdictions are adopting global standards completely and consistently [2]. Notably, this report marks the very first jurisdictional assessment covering the Basel III revisions to risk-weighted asset standards that were initially published in December 2017 [2].\n\n**Why it matters:** Consistency across jurisdictions is crucial to maintaining a level playing field and ensuring that international banks do not engage in regulatory arbitrage. By earning top marks on the updated credit and operational risk frameworks, Hong Kong SAR sets the baseline for post-2017 Basel III implementation as the Basel Committee prepares to evaluate other key areas [2].\n\n### RBI Manages System Liquidity with a ₹2 Lakh Crore VRR Auction\n\nIn India, the Reserve Bank of India (RBI) is actively managing banking liquidity. Following a review of current and evolving liquidity conditions, the central bank announced a 14-day Variable Rate Repo (VRR) auction under the Liquidity Adjustment Facility (LAF) scheduled for December 16, 2026 [3].\n\nThe auction carries a notified amount of ₹2,00,000 crore, with a bidding window open from 09:30 AM to 10:00 AM [3]. Funds injected through the operation have a scheduled reversal date of December 30, 2026 [3]. The operational guidelines will mirror those established in the RBI's January 20, 2022 press release [3].\n\n**Why it matters:** The 14-day VRR is a key operational tool for the RBI to align short-term cash availability in the banking system with policy objectives. Injecting ₹2,00,000 crore provides temporary liquidity support to lenders through the end of the month, ensuring that evolving funding pressures do not disrupt daily market operations [3].\n\n### The ECB Unveils the Next Generation of Euro Banknotes\n\nFinally, the European Central Bank (ECB) has settled on the look of its upcoming series of physical currency. The Governing Council selected design proposal H, titled \"Rivers and birds: resilience in diversity,\" designed by Atelier Goppel-Toperngpong [4].\n\nThe concept—chosen from ten shortlisted proposals unveiled in July 2026—blends vivid colours, rivers, birds, and European institutions [4]. The decision followed input from an independent jury and extensive public feedback, including nearly 10 million responses in an online survey and an additional representative survey of 21,000 euro area citizens, both of which rated this proposal highest across all age groups [4].\n\n**Why it matters:** While digital payments continue to evolve, the ECB emphasized cash as a tangible anchor of integration and an accessible means of payment [4]. The selected design will now be refined, incorporating upgraded security features and more sustainable production methods, with the first notes scheduled to enter circulation in the early 2030s [4]. Existing banknotes will remain valid and circulate alongside the new series [4].\n\n### What to Watch Next\n\n*   **Basel Implementation Rollout:** Following Hong Kong's review, watch for the Basel Committee's next stages under RCAP, which will expand to assess market risk and output floor standards across member jurisdictions [2].\n*   **India's Year-End Liquidity:** Keep an eye on how banks utilize the RBI’s ₹2,00,000 crore VRR facility ahead of its December 30 reversal date [3].\n*   **U.S. Inflation Trajectory:** Track whether the Fed's step to 4 to 4-1/4 percent succeeds in reining in elevated inflation toward the 2 percent target amid resilient spending and robust capital investment [1].\n*   **Euro Banknote Development:** Look for updates from Frankfurt as Atelier Goppel-Toperngpong's proposal moves into technical preparation ahead of production for the early 2030s [4].",
+  "citations": [
+    {
+      "n": 1,
+      "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261209a.htm",
+      "title": "US Federal Reserve: FOMC statement"
+    },
+    {
+      "n": 2,
+      "url": "https://www.bis.org/media-releases/20261215-basel-committee-finds-hong-kong-sar-compliant-basel-iii-credit-and-operational-risk-weighted",
+      "title": "BIS: Basel Committee assessment of Hong Kong SAR"
+    },
+    {
+      "n": 3,
+      "url": "https://www.rbi.org.in/scripts/BS_PressReleaseDisplay.aspx?prid=64200",
+      "title": "Reserve Bank of India: 14-day VRR auction"
+    },
+    {
+      "n": 4,
+      "url": "https://www.ecb.europa.eu//press/pr/date/2026/html/ecb.pr261214~b573aaf2f2.en.html",
+      "title": "European Central Bank: new euro banknote design"
+    }
+  ],
+  "ai_label": "Written by AI",
+  "disclaimer": "Context, not investment advice.",
+  "author_label": "Mo, molbot's AI writer",
+  "image": {
+    "path": "images/central-bank-tour-example.png",
+    "alt": "Two small robots reading documents in front of a central bank building"
+  },
+  "word_count": 893,
+  "approved_at": "2026-12-16T04:10:00Z"
+}
