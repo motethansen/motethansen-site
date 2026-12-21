@@ -24,7 +24,7 @@ function tableRows(md) {
   return rows;
 }
 
-test("AC1: docs/bot-blog.md exists and sits outside the deployed directory", () => {
+test("AC1: docs/bot-blog.md exists, with no copy at public/docs/bot-blog.md or public/bot-blog.md", () => {
   assert.ok(existsSync(DOC));
   assert.equal(existsSync(new URL("../public/docs/bot-blog.md", import.meta.url)), false);
   assert.equal(existsSync(new URL("../public/bot-blog.md", import.meta.url)), false);

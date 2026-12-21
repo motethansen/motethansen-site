@@ -23,7 +23,7 @@ Prefix: `<bucket>/molbot/exports/sites/motethansen.com/`
 | Post | `posts/<slug>.json` | `post.v1` |
 | Image | the post's `image.path` (`images/<name>.png`) | PNG, 1200x630, at most 300 KB per the feed contract |
 
-Each `index.json` entry has `slug`, `title` and `approved_at`. It carries no `id`, hash or size.
+Each `index.json` entry has `slug`, `title` and `approved_at`; `approved_at` is optional for drafts (section 3). It carries no `id`, hash or size.
 
 ### Worked example: one post
 
@@ -38,7 +38,7 @@ Key: `molbot/exports/sites/motethansen.com/posts/example-post.json` (shortened, 
   "summary": "One or two sentences, at most 300 characters.",
   "excerpt": "The opening paragraph.",
   "body_markdown": "The full text, with numbered references [1].",
-  "citations": [{ "n": 1, "url": "<https-source-url>", "title": "Source title" }],
+  "citations": [{ "n": 1, "url": "https://example.com/source", "title": "Source title" }],
   "ai_label": "Written by AI",
   "disclaimer": "Context, not investment advice.",
   "author_label": "Mo, molbot's AI writer",
@@ -57,12 +57,14 @@ content type are not in the JSON, so ingest checks the PNG signature and the siz
 
 ## 3. Contract
 
-| Item | Value |
-|---|---|
-| Schema | `post.v1` (`schema_version` = 1) |
-| sha256 of molbot's `docs/schemas/post.v1.json` | `0eb68370e33dc2fc3a44bdc3d07e450ee25ff8f9cd3474fe47a0cc3e481496b1` |
+| Contract | Used for | Version field | sha256 of molbot's schema file |
+|---|---|---|---|
+| `post.v1` | Each post | `schema_version` = 1 | `0eb68370e33dc2fc3a44bdc3d07e450ee25ff8f9cd3474fe47a0cc3e481496b1` (`docs/schemas/post.v1.json`) |
+| `post-index.v1` | `index.json` | `schema_version` = 1 | `55227ccb06fb0f80580bb5feb84f46c68eafe25c5d199ad4d0114f60fa43b8ef` (`docs/schemas/post-index.v1.json`) |
 
-**The single relaxation: `approved_at` is optional for drafts.** Nothing else is relaxed, and the contract itself is not changed.
+**The single relaxation: `approved_at` is optional for drafts.** It applies in two places: each post (`post.v1`) and each `index.json` entry
+(`post-index.v1`). An `approved_at` that is present must still satisfy the schema. Nothing else is relaxed, and the contracts themselves are
+not changed.
 
 - A post that fails validation is skipped with a warning. It does not count as withdrawn.
 - Unknown fields are ignored. This is rule 6 of the publishing contract, not a second relaxation.
@@ -85,7 +87,7 @@ The migration only adds; it changes no existing table. Times are `INTEGER` epoch
 | (a) | `src_ai_label`, `src_disclaimer`, `src_author_label` | TEXT NOT NULL |
 | (a) | `src_image_path`, `src_image_alt` | TEXT NULL |
 | (a) | `src_word_count` | INTEGER NOT NULL |
-| (a) | `src_approved_at` | TEXT NULL |
+| (a) | `src_approved_at` | TEXT NULL (NULL for a draft that has no `approved_at`) |
 | (b) Owner-editable | `slug` | TEXT NOT NULL UNIQUE |
 | (b) | `title`, `summary`, `excerpt`, `body_md` | TEXT NOT NULL |
 | (b) | `citations` | TEXT NOT NULL (JSON array) |
@@ -133,9 +135,9 @@ The snapshot and the served copy are separate so that a new image from molbot ca
 
 | Situation | Action |
 |---|---|
-| New item | Insert as `draft`; owner columns start as a copy of the snapshot |
+| New item, with or without `approved_at` | Insert as `draft`; owner columns start as a copy of the snapshot |
 | Changed item, not edited, status `draft`, never published | Refresh the snapshot and the owner columns (slug by the rule above) |
-| Changed item after an owner edit, or once published | Store the snapshot and set `has_newer_source`; do not change owner fields or the served image |
+| Changed item after an owner edit, or once published | Store the snapshot, set `has_newer_source` and show the owner the flag "newer from molbot"; keep owner fields and the served image unchanged |
 | Unchanged item | Update `last_checked_at` only |
 | Withdrawn (section 6) | `published` becomes `unpublished`; a draft stays a draft. Set `withdrawn_at`. Row and edits are kept |
 | Withdrawn item reappears | Clear `withdrawn_at` and `missing_runs`; never republish automatically |
@@ -153,7 +155,7 @@ A post counts as missing when its `src_slug` is not in the index. The guard, all
 
 | Guard | Value |
 |---|---|
-| Listing complete | `index.json` fetched with status 200, parsed, and valid against `post-index.v1` |
+| Listing complete | `index.json` fetched with status 200, parsed, and valid against `post-index.v1`, except that an entry may omit `approved_at` for a draft |
 | Listing non-empty | At least one entry |
 | No unread new slugs | Every slug in the index that no row holds was read this run (it may be a rename) |
 | Consecutive runs | Missing in **3** qualifying runs in a row; reappearing resets the count |
@@ -220,10 +222,8 @@ secret bindings named `MOLBOT_S3_ACCESS_KEY_ID` and `MOLBOT_S3_SECRET_ACCESS_KEY
 
 ## Open questions for the owner
 
-1. **How do unapproved drafts reach the feed?** The publishing contract says molbot writes approved posts only, and every `index.json` entry
-   requires `approved_at`. The relaxation above covers `post.v1` only, so an index entry without it would make the listing invalid.
-2. **molbot's publish check.** molbot marks a post published only when `/blog/<slug>` returns 200 HTML containing the title and the AI label.
+1. **molbot's publish check.** molbot marks a post published only when `/blog/<slug>` returns 200 HTML containing the title and the AI label.
    An owner-edited title or slug, a slug suffix, or a different feed `ai_label` would fail that check. What should molbot see then?
-3. **Is the feed for this site live?** The samples use the placeholder `"site": "example"`, and no code that builds `index.json` was found in
+2. **Is the feed for this site live?** The samples use the placeholder `"site": "example"`, and no code that builds `index.json` was found in
    molbot's Python package when this was written.
-4. **Is `id` stable across revisions?** This design assumes so; the contract does not say.
+3. **Is `id` stable across revisions?** This design assumes so; the contract does not say.
