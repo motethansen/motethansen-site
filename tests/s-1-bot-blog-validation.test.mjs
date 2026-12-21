@@ -28,12 +28,13 @@ test("S1-AC2 feed key layout for motethansen.com with a post and an image exampl
   assert.match(doc, /```json[\s\S]*"slug"[\s\S]*"image"[\s\S]*```/);
 });
 
-test("S1-AC3 pins post.v1 with sha256 and the single approved_at relaxation", () => {
+test("S1-AC3 pins post.v1 with sha256 and the two relaxations", () => {
   assert.match(doc, /post\.v1/);
   assert.match(doc, /\b[0-9a-f]{64}\b/);
   assert.ok(doc.includes("0eb68370e33dc2fc3a44bdc3d07e450ee25ff8f9cd3474fe47a0cc3e481496b1"));
   assert.match(flat, /approved_at[^.]*optional for drafts/i);
-  assert.match(flat, /single relaxation/i);
+  assert.match(flat, /two relaxations/i);
+  assert.match(flat, /unknown fields are accepted and dropped/i);
 });
 
 test("S1-AC4 data model: new tables, snapshot vs owner-editable, three statuses", () => {

@@ -73,14 +73,26 @@ content type are not in the JSON, so ingest checks the PNG signature and the siz
 | `post.v1` | Each post | `schema_version` = 1 | `0eb68370e33dc2fc3a44bdc3d07e450ee25ff8f9cd3474fe47a0cc3e481496b1` (`docs/schemas/post.v1.json`) |
 | `post-index.v1` | `index.json` | `schema_version` = 1 | `55227ccb06fb0f80580bb5feb84f46c68eafe25c5d199ad4d0114f60fa43b8ef` (`docs/schemas/post-index.v1.json`) |
 
-**The single relaxation: `approved_at` is optional for drafts.** It applies in two places: each post (`post.v1`) and each `index.json` entry
-(`post-index.v1`). An `approved_at` that is present must still satisfy the schema. Nothing else is relaxed, and the contracts themselves are
-not changed.
+The site's validation differs from the pinned schemas in the ways below and no others. The contracts themselves are not changed.
 
-- A post that fails validation is skipped with a warning. It does not count as withdrawn.
-- Unknown fields are ignored. This is rule 6 of the publishing contract, not a second relaxation.
-- A post file over **256 KiB**, or a `body_markdown` over 200,000 characters (the existing article limit), counts as a failed post. The
-  schema sets no maximum for the body, and a row holds two copies of it.
+Looser than the schemas (two relaxations):
+
+1. **`approved_at` is optional for drafts**, both in each post (`post.v1`) and in each `index.json` entry (`post-index.v1`). An `approved_at` that
+   is present must still satisfy the schema. This is the only relaxation of a required field.
+2. **Unknown fields are accepted and dropped**, as rule 6 of the publishing contract requires. Both pinned schemas set `additionalProperties: false`,
+   so the validator does not apply it, at any level: the post, each citation, `image`, the listing and each entry. A dropped field is not
+   stored and does not count as a change.
+
+Stricter than the schemas (each makes a failed post, except that a bad date in the listing fails the listing):
+
+3. A post file over **256 KiB**.
+4. A `body_markdown` over 200,000 characters (the existing article limit). The schema sets no maximum, and a row holds two copies of the body.
+5. A post whose `slug` differs from the index slug it was read under.
+6. `format: date-time` is checked (by default the schema dialect treats `format` as a note only).
+
+A post that fails validation is skipped with a warning. It does not count as withdrawn. The image file is checked separately (section 8); a bad
+image does not fail the post.
+
 - All feed text is untrusted: render Markdown with raw HTML off, allow only HTTPS links, escape everything else.
 
 ## 4. Data model
@@ -107,7 +119,8 @@ The migration only adds; it changes no existing table. Times are `INTEGER` epoch
 | (b) | `image_alt` | TEXT NULL |
 | (c) Bookkeeping | `status` | TEXT NOT NULL DEFAULT 'draft', CHECK IN ('draft','published','unpublished') |
 | (c) | `owner_edited_at` | INTEGER NULL |
-| (c) | `source_hash` | TEXT NOT NULL (sha256 of the post JSON and image bytes) |
+| (c) | `source_hash` | TEXT NOT NULL (sha256 of the post's known fields and the image outcome, section 5) |
+| (c) | `version` | INTEGER NOT NULL DEFAULT 1 (stale-write check, below) |
 | (c) | `has_newer_source` | INTEGER NOT NULL DEFAULT 0 |
 | (c) | `missing_runs` | INTEGER NOT NULL DEFAULT 0 |
 | (c) | `withdrawn_at`, `first_published_at`, `published_at` | INTEGER NULL |
@@ -127,14 +140,13 @@ The migration only adds; it changes no existing table. Times are `INTEGER` epoch
 | (b) Owner-editable (served) | `key` | TEXT NULL (R2 key of the image the post shows) |
 | (b) | `content_type` | TEXT NOT NULL DEFAULT 'image/png' |
 | (c) Bookkeeping | `status` | TEXT NOT NULL, CHECK IN ('draft','published','unpublished'), follows the post |
-| (c) | `owner_edited_at` | INTEGER NULL |
-| (c) | `source_hash` | TEXT NULL |
 | (c) | `has_newer_source` | INTEGER NOT NULL DEFAULT 0 |
 | (c) | `skip_reason` | TEXT NULL |
 | (c) | `created_at`, `updated_at` | INTEGER NOT NULL |
 
-The snapshot key and the served key are separate so that a new image from molbot cannot change a published page. The owner can accept the
-newer image in `/admin`, which copies `src_key` to `key`. The image bytes are in R2 (section 8).
+The snapshot key and the served key are separate so that a new image from molbot cannot change a published page; only the owner copies
+`src_key` to `key` ("Use molbot's version", below). The image bytes are in R2 (section 8). Whether a post is edited or published is read from its
+`bot_posts` row, not from this table.
 
 ### `bot_failures`
 
@@ -154,8 +166,33 @@ slug deletes it. It is used only to order the queue (section 9) and to show the 
 | `bot_posts (first_published_at DESC, molbot_id DESC) WHERE status = 'published'` | Public list pages (section 10) |
 | `bot_posts (created_at DESC, molbot_id DESC)` | Admin list (section 10) |
 | `bot_posts (slug)`, from UNIQUE | Post page |
-| `bot_posts (src_slug)` | Source-address redirect |
+| `bot_posts (src_slug)` | Source-address redirect, current row of a slug (section 6) |
 | `bot_images (key)` | Image route |
+
+### Owner actions and versions
+
+`version` goes up with every write that changes the post's snapshot, owner fields, image row, status, `withdrawn_at` or newer flag. A change to
+`last_checked_at` or `missing_runs` alone does not count. `/admin` gets the version with the post and sends it back with each action.
+
+| Action | Effect |
+|---|---|
+| Save | Writes the owner's fields; sets `owner_edited_at` if any of them changed |
+| Publish | Publishes exactly the stored version it names; unsaved edits are saved first |
+| Use molbot's version | Copies the snapshot's title, summary, excerpt, body and citations to the owner fields, and its image (below). Clears `has_newer_source` on both tables |
+| Keep mine | Clears `has_newer_source` on both tables; changes no text or image |
+| Unpublish | `published` becomes `unpublished`. Not version-checked, so a takedown is never refused |
+
+- Every action except Unpublish is conditional on the version **in the write itself** (`... WHERE molbot_id = ? AND version = ?`). One that writes
+  two rows is one D1 batch (a transaction) in which both statements carry that condition, so it applies wholly or not at all.
+- A stale version gets 409 and nothing is written. `/admin` says "This post changed since you opened it. Reload to see the current version." and
+  keeps the typed text in the form so the owner can copy it.
+- The two buttons for newer text appear while either flag is set, beside the current version and molbot's, images included.
+- **Use molbot's version** keeps the address, status and `owner_edited_at`, so a published post shows the new text at once. For the image: a
+  stored `src_key` is copied to `key` with its alt text; if molbot removed the image (`src_image_path` is NULL), `key` and `image_alt` are
+  cleared; if the new image was skipped, the served image and its alt text stay.
+- The owner clears `has_newer_source` with these two buttons. Ingest writes 0 only for a row still free to refresh and, on the image row, when
+  molbot's image is again the served one (section 5). The snapshot keeps molbot's version, so the same content is not flagged again; a further
+  change is.
 
 ### Titles and slugs
 
@@ -192,14 +229,28 @@ The route accepts any slug the schema allows (1 to 100 characters). Collisions:
 | New item, with or without `approved_at` | Insert as `draft`; owner columns start as a copy of the snapshot |
 | Changed item, not edited, status `draft`, never published | Refresh the snapshot and the owner columns (slug by the rule above) |
 | Changed item after an owner edit, or once published | Store the snapshot, set `has_newer_source` and show the owner the flag "newer from molbot"; keep owner fields and the served image unchanged |
-| Unchanged item | Update `last_checked_at` only |
+| Unchanged item | Update `last_checked_at`; clear `withdrawn_at` and `missing_runs` |
 | Withdrawn (section 6) | `published` becomes `unpublished`; a draft stays a draft. Set `withdrawn_at`. Row and edits are kept |
-| Withdrawn item reappears | Clear `withdrawn_at` and `missing_runs`; never republish automatically |
+| Withdrawn item reappears (its id is read again, or its slug is listed and it is still the current row) | Clear `withdrawn_at` and `missing_runs`; never republish automatically |
 | Failed or empty listing | No state change |
 | Failed or invalid post | Skip it with a warning; its row, if any, is not changed. Add 1 to `fail_count` and set `last_checked_at` in `bot_failures` |
 
-An item is unchanged only when the new hash matches `source_hash` on the post row and, where the post has or had an image, on its image row. So
-a run that stops between the two writes is repaired at the next read.
+**Conditions are checked at write time.** The owner can act while a run is in progress, so ingest never decides from the row it read earlier
+whether a row may be overwritten. Each changed post is written by one upsert on `molbot_id` whose own `CASE` expressions test the stored row: it
+is free to refresh only if `status = 'draft'`, `owner_edited_at IS NULL` and `first_published_at IS NULL`. Free: snapshot and owner columns are
+written and `has_newer_source` is 0. Otherwise: only snapshot and bookkeeping columns are written and `has_newer_source` is 1.
+
+When the image outcome (below) changed, the image row is written in the same D1 batch (a transaction), its upsert testing the same three columns of
+the post row. Free: `key` follows
+`src_key` and the flag is 0. Otherwise: `key` is left alone and the flag is 1 if `src_key` differs from `key`. An owner action therefore sees both
+rows before the run's write or both after it, and after it the old version is refused. A batch that fails (for example the owner took the slug
+meanwhile) writes nothing and counts as a failed post. An `image` of `null` inserts no row; an existing row is updated instead, with `src_key`,
+`src_sha256` and `skip_reason` NULL and `src_bytes` 0.
+
+An item is unchanged when the new hash matches `source_hash`. The hash covers the known fields of the post and the **image outcome**: `none`
+(`image` is `null`), the sha256 of a stored image, or `skipped:<skip_reason>:<src_bytes>` for a skipped one. For an image refused on its
+`Content-Length`, `src_bytes` is that number; without the header, reading stops past the cap and `src_bytes` is 524,289. So the same skipped image
+compares equal on every read. A failed image request is not a skip: the post counts as failed and nothing is written.
 
 Ingest never sets `published`. Only the owner publishes. A slug that failed earlier and now reads as valid follows the rules above, so one
 with a new id is inserted as `draft`.
@@ -209,7 +260,9 @@ with a new id is inserted as `draft`.
 **What the samples show:** no explicit signal. `post.v1` and `post-index.v1` have no `status`, `withdrawn` or `deleted` field. The publishing
 contract says `index.json` is the whole truth, so a withdrawn post is one that is **missing from a complete listing**.
 
-A post counts as missing when its `src_slug` is not in the index. The guard, all of which must hold:
+`molbot_id` is the identity, and molbot may give a slug to a new id. The **current row** of a slug is the row with that `src_slug` that was read
+most recently (latest `last_checked_at`; only ingest reads and writes change it). A post counts as missing when its `src_slug` is not in the
+index, **or when it is not the current row of that slug** (it was replaced). The guard, all of which must hold:
 
 | Guard | Value |
 |---|---|
@@ -217,11 +270,17 @@ A post counts as missing when its `src_slug` is not in the index. The guard, all
 | Listing non-empty | At least one entry |
 | No unread new slugs | After this run's reads, a row holds every slug in the index. A slug with no row, including a failed one, is unread (it may be a rename) |
 | Consecutive runs | Missing in **3** qualifying runs in a row; reappearing resets the count |
+| Not already withdrawn | `withdrawn_at` is NULL, so a post is withdrawn once per disappearance |
 | Share cap | At most **25%** of published posts (minimum 1) unpublished in one run; if more qualify, unpublish none, log it, and leave it to the owner |
 
 A non-qualifying run changes no count. Consequences: a real withdrawal takes 12 to 18 hours to apply, and withdrawing every post (an empty
-index) never applies automatically. A listed slug that has no row and keeps failing also stops automatic withdrawal until it reads as valid
-or leaves the index. In all these cases the owner can unpublish by hand at once.
+index) never applies automatically. A replacement is first noticed when the slug is next read (the times in section 11), and takes the same
+12 to 18 hours after that. A listed slug that has no row and keeps failing also stops automatic withdrawal until it reads as valid or leaves the
+index; a new id that keeps failing under an existing slug leaves the old post current. In all these cases the owner can unpublish by hand at once.
+
+The owner may publish a withdrawn post again; `/admin` warns that molbot no longer lists it, and ingest leaves it published unless it reappears
+and then goes missing again. One rare case can withdraw a post wrongly: molbot renames it to a slug that another row holds. It looks missing
+until the new slug is read, is never deleted, and the owner can publish it again.
 
 ## 7. Wording
 
@@ -241,7 +300,8 @@ The page uses these strings, not the feed's `ai_label`, `disclaimer` and `author
 - Images are stored in **R2**, in the bucket the Worker already uses for `/media` (binding `MEDIA`), under their own prefix:
   `bot-images/<post>/<sha256 of the bytes>.png`, where `<post>` is the first 16 hex of sha256(`molbot_id`). D1 holds only the keys.
 - Cap: **512 KiB (524,288 bytes) per image.** A larger file, or one that is not a PNG, is not stored: `skip_reason` and `src_bytes` are recorded,
-  a warning is logged, and the post is still ingested. A `Content-Length` over the cap is refused before the body is read.
+  a warning is logged, and the post is still ingested. A `Content-Length` over the cap is refused before the body is read (section 5 says what is
+  compared next time).
 - Images are served only for `published` posts, only on motethansen.com, and only through the Worker: `/blog/_img/<post>/<sha256>.png`. The
   Worker checks the host, then finds a `bot_images` row with that `key` whose post is `published`, then reads R2. Anything else is 404,
   including a `src_key` that is not being served. `_` is not valid in a slug, so the path cannot collide with a post.
@@ -256,14 +316,14 @@ the key equal to the path without its leading slash, so every key it can read st
 The code cannot show the bucket's own settings: confirm that it has no public access (public bucket URL or custom domain) before storing
 drafts in it.
 
-**When a post's image changes**, objects are written first (R2), then the image row, then the objects the row no longer names are deleted
-(neither `src_key` nor `key`), in one multi-key delete.
+**When a post's image changes**, objects are written first (R2), then the rows (section 5), then the objects the row no longer names are deleted
+(neither `src_key` nor `key`, as returned by the write itself, not as read at the start of the run), in one multi-key delete.
 
 | Change | `src_key` | `key` (served) | Deleted |
 |---|---|---|---|
 | Unedited, never-published draft gets a new image | New | New | The old object |
 | New image for an edited or published post | New | Unchanged | The previous unaccepted newer image, if any |
-| Owner accepts the newer image | Unchanged | Copies `src_key` | The formerly served object; its URL then returns 404 |
+| Owner chooses "Use molbot's version" with a newer stored image | Unchanged | Copies `src_key` | The formerly served object; its URL then returns 404 |
 | molbot removes the image, or the new one is skipped | NULL | NULL for an unedited draft, else unchanged | Whatever the row no longer names |
 | Unpublish or withdrawal | Unchanged | Unchanged | Nothing; rows and edits are kept |
 
@@ -275,7 +335,8 @@ overwrites it. A failed delete leaves an orphan that no route serves; it is logg
 Cron: `17 */6 * * *` (every 6 hours, UTC). Per run: at most **8 posts**. The index has no content hash, so changes are found by reading posts
 again in rotation.
 
-A slug's queue time is `last_checked_at` from its `bot_failures` record if it has one, otherwise from its row. A **new** slug has neither. The
+A slug's queue time is `last_checked_at` from its `bot_failures` record if it has one, otherwise from its current row (section 6), so a slug that
+two rows share is queued once. A **new** slug has neither. The
 run picks index slugs in this order, never picking one twice:
 
 1. Up to 2 slugs that a row holds among the **first 8 index entries** (the newest posts), oldest queue time first.
@@ -295,20 +356,21 @@ together.
 | Read existing rows, joined to their image rows (no bodies) | 0 | 1 | 0 |
 | Read failure records | 0 | 1 | 0 |
 | Up to 8 posts: one get, one row write each | 8 | 8 | 0 |
-| Up to 8 images: one get, one put each if changed | 8 | 0 | 8 |
-| Write the changed image rows (one statement) | 0 | 1 | 0 |
+| Up to 8 images: one get, one put and one row write each if changed | 8 | 8 | 8 |
 | Delete superseded images (one multi-key delete) | 0 | 0 | 1 |
+| Record failed posts (one statement) | 0 | 1 | 0 |
 | Delete failure records of posts read successfully (one statement) | 0 | 1 | 0 |
 | Withdrawal bookkeeping | 0 | 3 | 0 |
-| **Total (worst case)** | **17** | **15** | **9** |
+| **Total (worst case)** | **17** | **23** | **9** |
 
-17 + 15 + 9 = 41, leaving 9 spare. A failed post uses its one statement for the failure record instead of a row write. There are no retries
+17 + 23 + 9 = 49, leaving 1 spare; each statement of a batch is counted. There are no retries
 within a run; the next run tries again. The object store is not enumerated: the index is the listing.
 
-**No statement may bind a list of unknown length.** Lists (index slugs, image rows) are passed as one JSON parameter and expanded with
-`json_each`, as `db.js` already does for `sites`; never as `IN (?, ?, ...)`.
+**No statement may bind a list of unknown length.** Lists (index slugs, failed slugs) are passed as one JSON parameter and expanded with
+`json_each`, never as `IN (?, ?, ...)`. This is new here: `db.js` uses `json_each` only to expand the stored `sites` column and compare it with one
+bound value.
 
-Access (gate G5): a dedicated **read-only** object-store key, limited to this site's prefix, in region `ap-southeast-1`. It is held as Worker
+Access (gate G5): a dedicated **read-only** object-store key, limited to this site's prefix. The region is set by a setting. The key is held as Worker
 secret bindings named `MOLBOT_S3_ACCESS_KEY_ID` and `MOLBOT_S3_SECRET_ACCESS_KEY`; location settings use `MOLBOT_S3_ENDPOINT`,
 `MOLBOT_S3_REGION` and `MOLBOT_S3_BUCKET`. No values belong in this repository.
 
@@ -325,7 +387,8 @@ they exist.
   the 404. It selects no bodies; the excerpt and image key are enough for a list.
 
 **Admin:** the bot-post list in `/admin` (`/api/admin/bot-posts?page=<n>`) shows **20 per page**, all statuses, newest first by `created_at`,
-using its own index and the same "one extra row" rule. Each row shows its status, "newer from molbot" and failure flags.
+using its own index and the same "one extra row" rule. Each row shows its status, "newer from molbot", "no longer listed by
+molbot" and failure flags.
 
 There is **no search**, public or admin.
 
@@ -338,7 +401,7 @@ every post (its schema sets no maximum).
 
 | | 100 posts | 1000 posts |
 |---|---|---|
-| Subrequests per run | 41 at worst | 41 at worst (does not grow) |
+| Subrequests per run | 49 at worst | 49 at worst (does not grow) |
 | First backfill | 24 runs, about 6 days | 249 runs, about 62 days |
 | Change noticed, 8 newest posts | within a day | within a day |
 | Change noticed, older posts | about 4 days | about 42 days |
@@ -398,4 +461,5 @@ The title and address question is decided (sections 4 and 12).
 1. **Confirm the feed for this site is live**, and that `index.json` keeps listing every post rather than only recent ones (a post that drops
    out counts as withdrawn). The samples use the placeholder `"site": "example"`, and no code that builds `index.json` was found in molbot's
    Python package when this was written.
-2. **Confirm `id` is stable across revisions.** This design assumes so; the contract does not say.
+2. **Confirm `id` is stable across revisions.** This design assumes so; the contract does not say. If a revision got a new `id` under the same
+   slug, the published post would be withdrawn and the revision would wait as a new draft.
