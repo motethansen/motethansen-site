@@ -6,11 +6,22 @@ Status: design only. Nothing described here is implemented yet.
 
 A blog of posts drafted by molbot (an AI bot), reviewed and published by the site owner, on **motethansen.com only**.
 
+The format is **one weekly digest post**, so expect about 52 new posts a year: 100 after about two years, 1000 after about nineteen. The design is
+still required to work at 1000 or more (section 11), for example if the frequency rises or older posts are loaded.
+
 The articles Worker serves both motethansen.com and vizneo.com and tells them apart by request host. Bot-post pages, lists and images are
 served only when the host is motethansen.com; any other host gets a 404. The check must name the host explicitly: the existing `siteOf`
 helper falls back to `motethansen` for every host it does not recognise.
 
-Pages are `/blog` and `/blog/<slug>`, with a real 404 for unknown slugs.
+Pages are `/blog` and `/blog/<slug>` (lists: section 10), with a real 404 for unknown slugs.
+
+Pages serves the home page with 200 for unknown paths, so a new Pages function, `functions/blog/[[path]].js`, forwards `/blog` and everything
+under it to the Worker and returns its own 404 page, as `functions/writing/[[path]].js` does. It must pass the Worker's redirects (section 4) to
+the visitor unfollowed (check this at implementation). `/admin` and `/api/admin/*` are already forwarded; the bot-post admin endpoints are also
+motethansen.com only.
+
+Reused from the Worker: `renderMarkdown`, the page shell and `esc`, the admin session and same-origin checks, the article title and slug rules
+(`validateArticle`), the PNG signature check in `media.js` and the `MEDIA` R2 binding.
 
 ## 2. Feed key layout
 
@@ -68,6 +79,8 @@ not changed.
 
 - A post that fails validation is skipped with a warning. It does not count as withdrawn.
 - Unknown fields are ignored. This is rule 6 of the publishing contract, not a second relaxation.
+- A post file over **256 KiB**, or a `body_markdown` over 200,000 characters (the existing article limit), counts as a failed post. The
+  schema sets no maximum for the body, and a row holds two copies of it.
 - All feed text is untrusted: render Markdown with raw HTML off, allow only HTTPS links, escape everything else.
 
 ## 4. Data model
@@ -108,10 +121,10 @@ The migration only adds; it changes no existing table. Times are `INTEGER` epoch
 |---|---|---|
 | Key | `molbot_id` | TEXT PRIMARY KEY, references `bot_posts` |
 | (a) Source snapshot | `src_path` | TEXT NOT NULL |
-| (a) | `src_data` | BLOB NULL (NULL when skipped) |
+| (a) | `src_key` | TEXT NULL (R2 key of molbot's latest image; NULL when skipped or removed) |
 | (a) | `src_bytes` | INTEGER NOT NULL |
 | (a) | `src_sha256` | TEXT NULL |
-| (b) Owner-editable (served) | `data` | BLOB NULL |
+| (b) Owner-editable (served) | `key` | TEXT NULL (R2 key of the image the post shows) |
 | (b) | `content_type` | TEXT NOT NULL DEFAULT 'image/png' |
 | (c) Bookkeeping | `status` | TEXT NOT NULL, CHECK IN ('draft','published','unpublished'), follows the post |
 | (c) | `owner_edited_at` | INTEGER NULL |
@@ -120,7 +133,8 @@ The migration only adds; it changes no existing table. Times are `INTEGER` epoch
 | (c) | `skip_reason` | TEXT NULL |
 | (c) | `created_at`, `updated_at` | INTEGER NOT NULL |
 
-The snapshot and the served copy are separate so that a new image from molbot cannot change a published page.
+The snapshot key and the served key are separate so that a new image from molbot cannot change a published page. The owner can accept the
+newer image in `/admin`, which copies `src_key` to `key`. The image bytes are in R2 (section 8).
 
 ### `bot_failures`
 
@@ -133,12 +147,41 @@ The snapshot and the served copy are separate so that a new image from molbot ca
 One record per index slug whose post failed to fetch or validate, whether or not a `bot_posts` row holds that slug. A successful read of the
 slug deletes it. It is used only to order the queue (section 9) and to show the owner what is failing.
 
-### Slugs
+### Indexes
+
+| Index | Used by |
+|---|---|
+| `bot_posts (first_published_at DESC, molbot_id DESC) WHERE status = 'published'` | Public list pages (section 10) |
+| `bot_posts (created_at DESC, molbot_id DESC)` | Admin list (section 10) |
+| `bot_posts (slug)`, from UNIQUE | Post page |
+| `bot_posts (src_slug)` | Source-address redirect |
+| `bot_images (key)` | Image route |
+
+### Titles and slugs
 
 - `molbot_id` is the identity. A renamed source slug with the same id is the same post.
 - A new row takes the source slug. If another id already holds it, the slug is `<slug>-<first 6 hex of sha256(id)>`, with the base cut to fit
   100 characters.
+- **The owner may change both the title and the slug** of a draft or a post in `/admin`, published or not. Either change sets
+  `owner_edited_at`. An owner's title and slug follow the existing article rules (title up to 200 characters; slug of 3 to 100).
 - An owner-edited slug is never rewritten by ingest, and neither is the slug of a post that has ever been published.
+- `src_slug` keeps following molbot. Ingest, failure records and withdrawal match on `src_slug`, never on the owner's slug.
+
+`/blog/<x>` resolves in this order:
+
+1. A published post whose `slug` is `x`: the page, 200.
+2. Otherwise, a published post whose `src_slug` is `x`: **301** to `/blog/<its slug>`, with the same short cache lifetime as the page so that
+   a later change takes effect. If several qualify, take those without `withdrawn_at` first, then the latest `first_published_at`, then
+   `molbot_id`.
+3. Otherwise 404. Drafts and unpublished posts never serve a page or a redirect.
+
+The route accepts any slug the schema allows (1 to 100 characters). Collisions:
+
+- A slug already held by another bot post is refused with 409 (the existing "address already used" answer).
+- So is a slug equal to the `src_slug` of **another post that has been published**, because it would take over that post's redirect.
+- A post's own address always wins over a redirect. If publishing a post would take over another published post's redirect (a source slug
+  molbot reused), `/admin` warns the owner first.
+- Only the source slug redirects. An earlier owner-chosen address returns 404 after the owner changes it again.
 
 ## 5. Ingest rules
 
@@ -154,6 +197,9 @@ slug deletes it. It is used only to order the queue (section 9) and to show the 
 | Withdrawn item reappears | Clear `withdrawn_at` and `missing_runs`; never republish automatically |
 | Failed or empty listing | No state change |
 | Failed or invalid post | Skip it with a warning; its row, if any, is not changed. Add 1 to `fail_count` and set `last_checked_at` in `bot_failures` |
+
+An item is unchanged only when the new hash matches `source_hash` on the post row and, where the post has or had an image, on its image row. So
+a run that stops between the two writes is repaired at the next read.
 
 Ingest never sets `published`. Only the owner publishes. A slug that failed earlier and now reads as valid follows the rules above, so one
 with a new id is inserted as `draft`.
@@ -179,7 +225,7 @@ or leaves the index. In all these cases the owner can unpublish by hand at once.
 
 ## 7. Wording
 
-These strings are fixed. A post page shows all three, plus the title and numbered sources, in the delivered HTML.
+These strings are fixed. A post page shows all three, plus the post's title (the owner's, if edited) and numbered sources, in the delivered HTML.
 
 | Element | Exact string |
 |---|---|
@@ -192,11 +238,37 @@ The page uses these strings, not the feed's `ai_label`, `disclaimer` and `author
 
 ## 8. Image storage
 
-- Images are stored as D1 BLOBs.
+- Images are stored in **R2**, in the bucket the Worker already uses for `/media` (binding `MEDIA`), under their own prefix:
+  `bot-images/<post>/<sha256 of the bytes>.png`, where `<post>` is the first 16 hex of sha256(`molbot_id`). D1 holds only the keys.
 - Cap: **512 KiB (524,288 bytes) per image.** A larger file, or one that is not a PNG, is not stored: `skip_reason` and `src_bytes` are recorded,
-  a warning is logged, and the post is still ingested.
-- Images are served only for `published` posts, and only on motethansen.com. Drafts and unpublished posts return 404 to the public and appear
-  in no public list. Owner preview sits behind the existing admin sign-in.
+  a warning is logged, and the post is still ingested. A `Content-Length` over the cap is refused before the body is read.
+- Images are served only for `published` posts, only on motethansen.com, and only through the Worker: `/blog/_img/<post>/<sha256>.png`. The
+  Worker checks the host, then finds a `bot_images` row with that `key` whose post is `published`, then reads R2. Anything else is 404,
+  including a `src_key` that is not being served. `_` is not valid in a slug, so the path cannot collide with a post.
+- The response keeps the `/media` safety headers but uses the page's short cache lifetime, **not** `/media`'s one-year `immutable`, so that
+  unpublishing takes effect.
+- Drafts and unpublished posts appear in no public list. Owner preview of their images is an `/api/admin/` route behind the existing sign-in.
+
+**The existing `/media` route cannot serve this prefix.** `serveImage` accepts only paths matching `/media/<yyyy>/<mm>/<id>.<ext>` and reads
+the key equal to the path without its leading slash, so every key it can read starts with `media/`. Upload and import write only under
+`media/`, and no code lists the bucket. It answers on every host, so the guard is the prefix itself: **the bot prefix must never start with
+`media/`**, `serveImage` must not be widened to other prefixes, and implementation adds a test that `/media/...` cannot return a bot image.
+The code cannot show the bucket's own settings: confirm that it has no public access (public bucket URL or custom domain) before storing
+drafts in it.
+
+**When a post's image changes**, objects are written first (R2), then the image row, then the objects the row no longer names are deleted
+(neither `src_key` nor `key`), in one multi-key delete.
+
+| Change | `src_key` | `key` (served) | Deleted |
+|---|---|---|---|
+| Unedited, never-published draft gets a new image | New | New | The old object |
+| New image for an edited or published post | New | Unchanged | The previous unaccepted newer image, if any |
+| Owner accepts the newer image | Unchanged | Copies `src_key` | The formerly served object; its URL then returns 404 |
+| molbot removes the image, or the new one is skipped | NULL | NULL for an unedited draft, else unchanged | Whatever the row no longer names |
+| Unpublish or withdrawal | Unchanged | Unchanged | Nothing; rows and edits are kept |
+
+Keys are per post, so no other row can name a deleted object. A run that stops after the R2 write computes the same key next time and
+overwrites it. A failed delete leaves an orphan that no route serves; it is logged and left.
 
 ## 9. Schedule and limits
 
@@ -204,39 +276,114 @@ Cron: `17 */6 * * *` (every 6 hours, UTC). Per run: at most **8 posts**. The ind
 again in rotation.
 
 A slug's queue time is `last_checked_at` from its `bot_failures` record if it has one, otherwise from its row. A **new** slug has neither. The
-run picks index slugs in this order:
+run picks index slugs in this order, never picking one twice:
 
-1. Up to 4 slugs that a row holds, oldest queue time first. This share is guaranteed to existing posts.
-2. New slugs, in the places left.
-3. Any places still left go to the other unpicked slugs, with or without a row, oldest queue time first.
+1. Up to 2 slugs that a row holds among the **first 8 index entries** (the newest posts), oldest queue time first.
+2. Up to 2 other slugs that a row holds, oldest queue time first. Steps 1 and 2 are the share guaranteed to existing posts.
+3. New slugs, in index order (newest first), in the places left.
+4. Any places still left go to the other unpicked slugs, with or without a row, oldest queue time first.
 
 A failed slug is therefore no longer new: it waits its turn like any other, and a failing existing post moves to the back of the queue.
 
-Assumed limit (Workers Free plan, the stricter case; check it when implementing): 50 external subrequests and 50 D1 queries per invocation.
-The sum below stays under 50 even with both counted together.
+Assumed limits (Workers Free plan, the stricter case; verify at implementation): 50 subrequests and 50 D1 queries per invocation, and at most
+100 bound parameters per D1 query. The sum below stays under 50 even if object-store requests, D1 statements and R2 operations are all counted
+together.
 
-| Step | Object-store requests | D1 statements |
-|---|---|---|
-| Read the listing (`index.json`) | 1 | 0 |
-| Read existing rows | 0 | 1 |
-| Read failure records | 0 | 1 |
-| Up to 8 posts, one get each | 8 | 8 |
-| Up to 8 images, one get each | 8 | 8 |
-| Delete failure records of posts read successfully (one statement) | 0 | 1 |
-| Withdrawal bookkeeping | 0 | 3 |
-| **Total (worst case)** | **17** | **22** |
+| Step | Object-store requests | D1 statements | R2 operations |
+|---|---|---|---|
+| Read the listing (`index.json`) | 1 | 0 | 0 |
+| Read existing rows, joined to their image rows (no bodies) | 0 | 1 | 0 |
+| Read failure records | 0 | 1 | 0 |
+| Up to 8 posts: one get, one row write each | 8 | 8 | 0 |
+| Up to 8 images: one get, one put each if changed | 8 | 0 | 8 |
+| Write the changed image rows (one statement) | 0 | 1 | 0 |
+| Delete superseded images (one multi-key delete) | 0 | 0 | 1 |
+| Delete failure records of posts read successfully (one statement) | 0 | 1 | 0 |
+| Withdrawal bookkeeping | 0 | 3 | 0 |
+| **Total (worst case)** | **17** | **15** | **9** |
 
-A failed post uses its one statement for the failure record instead of a row write. 17 + 22 = 39, leaving 11 spare. There are no retries
-within a run; the next run tries again. The bucket is not enumerated: the index is the listing.
+17 + 15 + 9 = 41, leaving 9 spare. A failed post uses its one statement for the failure record instead of a row write. There are no retries
+within a run; the next run tries again. The object store is not enumerated: the index is the listing.
+
+**No statement may bind a list of unknown length.** Lists (index slugs, image rows) are passed as one JSON parameter and expanded with
+`json_each`, as `db.js` already does for `sites`; never as `IN (?, ?, ...)`.
 
 Access (gate G5): a dedicated **read-only** object-store key, limited to this site's prefix, in region `ap-southeast-1`. It is held as Worker
 secret bindings named `MOLBOT_S3_ACCESS_KEY_ID` and `MOLBOT_S3_SECRET_ACCESS_KEY`; location settings use `MOLBOT_S3_ENDPOINT`,
 `MOLBOT_S3_REGION` and `MOLBOT_S3_BUCKET`. No values belong in this repository.
 
-## 10. Out of scope
+## 10. Lists and pagination
 
-- Any change to molbot or to the `post.v1` contract.
-- Writing to or deleting from the object store.
+**Public:** `/blog` lists published posts, **10 per page**, newest first by `first_published_at` (republishing does not reorder), then
+`molbot_id`. Page 1 is `/blog`; later pages are `/blog/page/<n>` for n of 2 or more. Each page links to "Newer posts" and "Older posts" where
+they exist.
+
+- `/blog/page/1` redirects (301) to `/blog`.
+- A page past the last one, `0`, a leading zero or a non-number: 404. With nothing published, `/blog` is 200 and says so.
+- The query uses the partial index in section 4, with `status = 'published'` written in the SQL (not bound) so that the index applies. It takes
+  `LIMIT 11 OFFSET 10 x (n - 1)`: the 11th row only says whether an older page exists, so there is no `COUNT`. No rows for n of 2 or more is
+  the 404. It selects no bodies; the excerpt and image key are enough for a list.
+
+**Admin:** the bot-post list in `/admin` (`/api/admin/bot-posts?page=<n>`) shows **20 per page**, all statuses, newest first by `created_at`,
+using its own index and the same "one extra row" rule. Each row shows its status, "newer from molbot" and failure flags.
+
+There is **no search**, public or admin.
+
+## 11. Growth
+
+Every limit here is an **assumption to verify at implementation**: Workers Free plan; 50 subrequests and 50 D1 queries per invocation; 100 bound
+parameters and 2 MB per value or row in D1; 10 ms CPU per invocation, cron included; 500 MB per D1 database and 5 million rows read a day;
+10 GB of R2. The times also assume 4 runs a day, about 15 KB of D1 per post, images of about 300 KB, and an `index.json` that goes on listing
+every post (its schema sets no maximum).
+
+| | 100 posts | 1000 posts |
+|---|---|---|
+| Subrequests per run | 41 at worst | 41 at worst (does not grow) |
+| First backfill | 24 runs, about 6 days | 249 runs, about 62 days |
+| Change noticed, 8 newest posts | within a day | within a day |
+| Change noticed, older posts | about 4 days | about 42 days |
+| `index.json` | about 17 KB | about 170 KB |
+| D1 storage (shared with articles) | about 1.5 MB | about 15 MB |
+| Rows read, ingest | about 2,000 a day | about 20,000 a day |
+| R2 storage | about 30 MB | about 300 MB; 1 GB if every post holds two images at the cap |
+
+**Ingest.** The number of requests per run is fixed; only the listing, the rows read and the withdrawal statements grow. Parsing and checking a
+generated listing on a development machine took about 1 ms for 1000 entries and 5 to 10 ms for 10,000. The Worker's CPU will differ, and each
+run also signs requests and hashes up to 8 images: **measure the CPU time of a full run before relying on it.** If it is over the limit, lower
+the per-run cap (slower rotation) or move to a paid plan.
+
+**Backfill and rotation.** The first run takes 8 new posts, later runs 4, since existing posts keep their share. For a one-off large backfill the
+schedule can be run hourly until no slug is unread (about 11 days for 1000), with the same limits per run. Automatic withdrawal waits until the
+backfill is complete. The 2 places for the newest posts exist because without them a correction to this week's digest could wait a month at 1000.
+
+**Public pages.** A post page is a few indexed lookups and one Markdown render, whatever the total. List page n reads about 10 x n rows: 11 for
+`/blog`, about 1000 for the last page at 1000 posts.
+
+**What breaks first:**
+
+1. Freshness of older posts, gradually: about six weeks to notice a change at 1000. Nothing fails, and published text never changes on its own.
+2. The ingest run's CPU time. It may already be tight at any size (measure, above). The part that grows is estimated to reach 10 ms somewhere
+   around **5,000 to 10,000 posts**; ingest then fails while public pages keep working.
+3. Much later: R2 storage at about 10,000 posts in the worst case (30,000 typical), the single JSON slug list reaching 2 MB at about 20,000, and
+   D1 storage at about 30,000.
+
+## 12. Changes molbot must make
+
+molbot marks a post published only when `/blog/<slug>` returns 200 HTML containing **the title** and the AI label. The owner may change both
+title and slug, so molbot must instead:
+
+1. Request `/blog/<source slug>` and **follow redirects**.
+2. Require a 200 page containing the site's AI label, **"Written by AI"** (section 7), not the feed's `ai_label`.
+3. **Not require its own title.**
+
+Until molbot does this, a post whose title the owner changed is never marked published by molbot. The check cannot tell posts apart: if molbot
+reuses a slug, another published post can satisfy it.
+
+## 13. Out of scope
+
+- Changing molbot (section 12 records what it needs) or the `post.v1` contract.
+- Writing to or deleting from molbot's object store (the feed).
+- Search.
 - Bot posts on vizneo.com.
 - Mixing bot posts into `/writing`, its RSS or its JSON.
 - Automatic publishing.
@@ -244,10 +391,11 @@ secret bindings named `MOLBOT_S3_ACCESS_KEY_ID` and `MOLBOT_S3_SECRET_ACCESS_KEY
 - Any database other than the Worker's D1.
 - Implementation, migration and deployment (later work).
 
-## Open questions for the owner
+## To confirm with molbot
 
-1. **molbot's publish check.** molbot marks a post published only when `/blog/<slug>` returns 200 HTML containing the title and the AI label.
-   An owner-edited title or slug, a slug suffix, or a different feed `ai_label` would fail that check. What should molbot see then?
-2. **Is the feed for this site live?** The samples use the placeholder `"site": "example"`, and no code that builds `index.json` was found in
-   molbot's Python package when this was written.
-3. **Is `id` stable across revisions?** This design assumes so; the contract does not say.
+The title and address question is decided (sections 4 and 12).
+
+1. **Confirm the feed for this site is live**, and that `index.json` keeps listing every post rather than only recent ones (a post that drops
+   out counts as withdrawn). The samples use the placeholder `"site": "example"`, and no code that builds `index.json` was found in molbot's
+   Python package when this was written.
+2. **Confirm `id` is stable across revisions.** This design assumes so; the contract does not say.

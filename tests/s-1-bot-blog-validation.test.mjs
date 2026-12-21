@@ -63,7 +63,8 @@ test("S1-AC6 fixed wording, image storage + cap, cron, per-run cap", () => {
   assert.match(flat, /Disclaimer[^|]*\|\s*"[^"]{20,}"/);
   assert.match(flat, /AI label[^|]*\|\s*"[^"]+"/);
   assert.match(flat, /Author label[^|]*\|\s*"[^"]+"/);
-  assert.match(doc, /D1 BLOBs/);
+  assert.match(doc, /stored in \*\*R2\*\*/);
+  assert.match(doc, /`bot-images\//);
   assert.match(doc, /512 KiB/);
   assert.match(doc, /Cron: `[^`]+`/);
   assert.match(doc, /17 \*\/6 \* \* \*/);
