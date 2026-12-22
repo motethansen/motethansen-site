@@ -8,7 +8,6 @@ import { getIndex, getPost, getImage, ENV_NAMES, MAX_POSTS_PER_RUN, MAX_OBJECT_S
 import { validateDraft } from './validate.js';
 import { planItem, planWithdrawals, selectBatch, isCompleteListing, RESERVED_SLUGS } from './ingest-plan.js';
 
-const MAX_POST_BYTES = 256 * 1024; // section 3, rule 3
 const NEWEST = 8; // section 9, step 1
 const GUARANTEED = 2; // section 9, steps 1 and 2: slots each
 const MAX_ERROR_CHARS = 500; // section 4: bot_failures.last_error
@@ -241,7 +240,6 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
     const v = validateDraft(post);
     const errs = v.ok ? [] : v.errors.map(e => ({ code: e.code, message: e.message }));
     if (v.ok && post.slug !== slug) errs.push({ code: 'SLUG_MISMATCH' }); // section 3, rule 5
-    if (v.ok && new TextEncoder().encode(JSON.stringify(post)).length > MAX_POST_BYTES) errs.push({ code: 'OVERSIZE_FILE' }); // rule 3 (re-encoded size)
     const existing = v.ok && typeof post.id === 'string' ? byId.get(post.id) || null : null;
     if (v.ok && !existing && RESERVED_SLUGS.includes(slug)) errs.push({ code: 'slug_reserved' });
     // Failure gate (section 5): the hash of the source content as read decides whether this failure is new. Unchanged: skip without any

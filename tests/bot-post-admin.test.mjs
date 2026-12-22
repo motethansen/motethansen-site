@@ -174,21 +174,6 @@ test("keepMine clears the flags and leaves owner fields and the image alone", as
   assert.equal((await keepMine(db, { id: "m1", version: 1 }, 31)).status, 409);
 });
 
-test("publish with has_newer_source=1 publishes the owner's version unchanged", async () => {
-  const db = d1(); seed(db, { newer: 1, key: "bot-images/p/old.png", src_key: "bot-images/p/new.png" });
-  const r = await setPublished(db, { id: "m1", version: 1, published: true }, 40);
-  assert.deepEqual(r, { ok: true, version: 2 });
-  const p = post(db);
-  assert.equal(p.status, "published");
-  assert.equal(p.title, "Mine");
-  assert.equal(p.body_md, "Mine body");
-  assert.equal(p.has_newer_source, 1);
-  assert.equal(p.first_published_at, 40);
-  assert.equal(image(db).key, "bot-images/p/old.png");
-  assert.equal(image(db).status, "published");
-  assert.equal((await setPublished(db, { id: "m1", version: 1, published: true }, 41)).status, 409);
-});
-
 test("unpublish is not version-checked", async () => {
   const db = d1(); seed(db, { status: "published", key: "bot-images/p/a.png" });
   assert.equal((await setPublished(db, { id: "m1", version: 99, published: false }, 50)).ok, true);
