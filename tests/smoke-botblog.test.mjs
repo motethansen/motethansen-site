@@ -50,7 +50,6 @@ function run(...args) {
 
 test("passes against a conforming server", async () => {
   const { server, url } = await serve(good);
-  const viz = await serve(vizneo);
   const viz = await serve(vizneoGood);
   try {
     const r = await run(url, "--vizneo-url", viz.url);
@@ -80,7 +79,6 @@ test("fails on wrong content-type", async () => {
     if (req.url === "/blog") { res.writeHead(200, { "content-type": "application/json" }); return res.end("Bot blog"); }
     good(req, res);
   });
-  const viz = await serve(vizneo);
   const viz = await serve(vizneoGood);
   try {
     const r = await run(url, "--vizneo-url", viz.url);
@@ -94,7 +92,6 @@ test("does not follow redirects", async () => {
     if (req.url === "/blog") { res.writeHead(301, { location: "/elsewhere", "content-type": "text/html" }); return res.end(); }
     good(req, res);
   });
-  const viz = await serve(vizneo);
   const viz = await serve(vizneoGood);
   try {
     const r = await run(url, "--vizneo-url", viz.url);
