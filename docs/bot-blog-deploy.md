@@ -27,6 +27,8 @@ Owner-only steps to take the bot blog live (design: `docs/bot-blog.md`). Run the
 
    Admin sign-in (`ADMIN_USER`, `ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`) is already set for the existing `/admin`. Other bindings
    (`DB`, `MEDIA`, `SITE_KV`) come from `wrangler.toml`.
+   The repository check covers the molbot feed side only: no value for any `MOLBOT_S3_*` name, Wasabi hostname or key may be tracked. The site's
+   own media bucket binding (`MEDIA`) in `wrangler.toml` is pre-existing and by design.
 4. **Merge the PR.** Owner only.
 5. **D1 migration: skip.** `deploy.sh` applies it (see above). Do not run a separate remote migration unless `deploy.sh` is changed.
 6. **Deploy** from `main`:
