@@ -180,15 +180,15 @@ tried again (section 5).
 | Action | Effect |
 |---|---|
 | Save | Writes the owner's fields; sets `owner_edited_at` if any of them changed |
-| Publish | Publishes exactly the stored version it names; unsaved edits are saved first |
+| Publish | The Publish button is part of the editor form, so title, address and text are sent with it; they are validated, saved and published in one write guarded by the version. Unsaved edits are saved first, and a stale version or a validation error saves and publishes nothing |
 | Use molbot's version | Copies the snapshot's title, summary, excerpt, body and citations to the owner fields, and its image (below). Clears `has_newer_source` on both tables |
 | Keep mine | Clears `has_newer_source` on both tables; changes no text or image |
-| Unpublish | `published` becomes `unpublished`. Not version-checked, so a takedown is never refused |
+| Unpublish | `published` becomes `unpublished`. Not version-checked, so a takedown is never refused; it does not save edits typed in the editor (the page says so) |
 
 - Every action except Unpublish is conditional on the version **in the write itself** (`... WHERE molbot_id = ? AND version = ?`). One that writes
   two rows is one D1 batch (a transaction) in which both statements carry that condition, so it applies wholly or not at all.
 - A stale version gets 409 and nothing is written. `/admin` says "This post changed since you opened it. Reload to see the current version." and
-  keeps the typed text in the form so the owner can copy it.
+  keeps the typed text in the form (with the old version, so sending it again without a reload is refused again) and shows it again under "Your unsaved text".
 - The two buttons for newer text appear while either flag is set, beside the current version and molbot's, images included.
 - **Use molbot's version** keeps the address, status and `owner_edited_at`, so a published post shows the new text at once. For the image: a
   stored `src_key` is copied to `key` with its alt text; if molbot removed the image (`src_image_path` is NULL), `key` and `image_alt` are

@@ -16,6 +16,7 @@ import { addByAddress } from "./substack.js";
 import { articlePage, feedEntry, rssFeed, listPage } from "./templates.js";
 import { siteOf, ENABLED_SITES } from "./sites.js";
 import { blogRoute } from "./blog.js";
+import { botAdminRoute } from "./bot-admin.js";
 import { timingSafeEqualStr } from "../../../shared/admin-core.js";
 import { runIngest } from "../../../src/botblog/ingest.js";
 
@@ -153,6 +154,8 @@ async function admin(request, env, sub, method, deps = {}) {
   const auth = await requireAdmin(request, env);
   if (auth instanceof Response) return auth;
   if (method !== "GET" && !sameOrigin(request)) return json({ error: "Bad origin." }, 403);
+
+  if (sub === "bot-posts" || sub.startsWith("bot-posts/")) return botAdminRoute(request, env, sub);
 
   if (sub === "config" && method === "GET") return json({ sites: ENABLED_SITES, current: siteOf(request) });
 
