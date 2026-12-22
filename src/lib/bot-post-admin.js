@@ -123,29 +123,16 @@ export async function saveBotPost(db, { id, version, title, body, slug, publish 
   return { ok: true, version: version + 1 };
 }
 
-// Publishing leaves the owner fields and has_newer_source alone: it publishes the stored version. Unpublish is not
-// version-checked, so a takedown is never refused.
-export async function setPublished(db, { id, version, published }, now) {
-  const imgStatus = published ? "published" : "unpublished";
-  if (!published) {
-    const stmts = [
-      db.prepare(`UPDATE ${C.images} SET ${C.status} = 'unpublished', ${C.updatedAt} = ? WHERE ${C.id} = ? AND EXISTS
-        (SELECT 1 FROM ${C.posts} WHERE ${C.id} = ? AND ${C.status} = 'published')`).bind(now, id, id),
-      db.prepare(`UPDATE ${C.posts} SET ${C.status} = 'unpublished', ${C.version} = ${C.version} + 1, ${C.updatedAt} = ?
-        WHERE ${C.id} = ? AND ${C.status} = 'published'`).bind(now, id),
-    ];
-    const rs = await runAll(db, stmts);
-    return { ok: true, changed: rs[1].meta.changes > 0 };
-  }
+// Unpublish only (publishing goes through saveBotPost). Not version-checked, so a takedown is never refused.
+export async function setPublished(db, { id }, now) {
   const stmts = [
-    db.prepare(`UPDATE ${C.images} SET ${C.status} = ?, ${C.updatedAt} = ? WHERE ${imageGuard}`).bind(imgStatus, now, id, id, version),
-    db.prepare(`UPDATE ${C.posts} SET ${C.status} = 'published', ${C.firstPublishedAt} = COALESCE(${C.firstPublishedAt}, ?),
-      ${C.publishedAt} = ?, ${C.version} = ${C.version} + 1, ${C.updatedAt} = ? WHERE ${C.id} = ? AND ${C.version} = ?`)
-      .bind(now, now, now, id, version),
+    db.prepare(`UPDATE ${C.images} SET ${C.status} = 'unpublished', ${C.updatedAt} = ? WHERE ${C.id} = ? AND EXISTS
+      (SELECT 1 FROM ${C.posts} WHERE ${C.id} = ? AND ${C.status} = 'published')`).bind(now, id, id),
+    db.prepare(`UPDATE ${C.posts} SET ${C.status} = 'unpublished', ${C.version} = ${C.version} + 1, ${C.updatedAt} = ?
+      WHERE ${C.id} = ? AND ${C.status} = 'published'`).bind(now, id),
   ];
   const rs = await runAll(db, stmts);
-  if (rs[1].meta.changes === 0) return stale();
-  return { ok: true, version: version + 1 };
+  return { ok: true, changed: rs[1].meta.changes > 0 };
 }
 
 // Clears the newer flag on both tables; changes no text and no image.

@@ -6,12 +6,12 @@ Date: 2026-12-22. Machine: local fleet machine. Local tests only; nothing was de
 
 ### `node --test tests/`
 
-Exit code 0 (full suite, after the S-8 scan and fixture tests were added).
+Exit code 0 (full suite, after the S-8 review fixes: redirect and size-cap tests added, dead publish test removed).
 
 ```
-ℹ tests 385
+ℹ tests 387
 ℹ suites 0
-ℹ pass 385
+ℹ pass 387
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

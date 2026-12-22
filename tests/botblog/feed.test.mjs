@@ -213,3 +213,57 @@ test('SigV4 matches the AWS documentation GET example vector', async () => {
   for (const part of ['20130524', 'us-east-1', 's3', 'aws4_request']) k = createHmac('sha256', k).update(part).digest();
   assert.equal(createHmac('sha256', k).update(toSign).digest('hex'), 'f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41');
 });
+
+// --- redirects and real-byte size caps (MH-038 S-8 review fixes) ---
+import { MAX_POST_BYTES, MAX_INDEX_BYTES } from '../../src/botblog/feed.js';
+
+const mkInit = (...answers) => {
+  const inits = [];
+  const f = async (url, init) => { inits.push(init); const a = answers.shift(); return new Response(a.body ?? '', { status: a.status ?? 200, headers: a.headers }); };
+  f.inits = inits;
+  return f;
+};
+const streamOf = (n, chunk = 65536) => {
+  let sent = 0;
+  return new ReadableStream({
+    pull(c) {
+      if (sent >= n) return c.close();
+      const k = Math.min(chunk, n - sent); sent += k; c.enqueue(new Uint8Array(k).fill(32));
+    },
+  });
+};
+
+test('every feed request is redirect manual; a 3xx is the typed error redirect', async () => {
+  const loc = { Location: 'https://elsewhere.test/x' };
+  const f1 = mkInit({ status: 301, headers: loc }); const f2 = mkInit({ status: 301, headers: loc }); const f3 = mkInit({ status: 302, headers: loc });
+  const a = await getIndex(env, { fetch: f1 });
+  const b = await getPost(env, 'a-b', { fetch: f2 });
+  const c = await getImage(env, 'images/a.png', { fetch: f3 });
+  assert.equal(a.error.type, 'redirect'); assert.equal(a.error.status, 301);
+  assert.equal(b.error.type, 'redirect');
+  assert.equal(c.error.type, 'redirect');
+  for (const f of [f1, f2, f3]) { assert.equal(f.inits.length, 1); assert.equal(f.inits[0].redirect, 'manual'); }
+});
+
+test('oversized post: by Content-Length (body never read) and by streamed body without Content-Length', async () => {
+  const byLen = new Response('x', { status: 200, headers: { 'content-length': String(MAX_POST_BYTES + 1) } });
+  let read = false;
+  Object.defineProperty(byLen, 'text', { value: () => { read = true; } });
+  const r1 = await getPost(env, 'a-b', { fetch: async () => byLen });
+  assert.deepEqual([r1.ok, r1.error.type, r1.error.size], [false, 'too_large', MAX_POST_BYTES + 1]);
+  assert.equal(read, false);
+  const r2 = await getPost(env, 'a-b', { fetch: async () => new Response(streamOf(MAX_POST_BYTES + 10), { status: 200 }) });
+  assert.deepEqual([r2.ok, r2.error.type], [false, 'too_large']);
+  const ok = await getPost(env, 'a-b', { fetch: async () => new Response(JSON.stringify({ pad: 'x'.repeat(1000) }), { status: 200 }) });
+  assert.equal(ok.ok, true);
+});
+
+test('oversized index: by Content-Length and by streamed body without Content-Length', async () => {
+  const r1 = await getIndex(env, { fetch: async () => new Response('{}', { status: 200, headers: { 'content-length': String(MAX_INDEX_BYTES + 1) } }) });
+  assert.deepEqual([r1.complete, r1.error.type], [false, 'too_large']);
+  let pulled = 0;
+  const body = new ReadableStream({ pull(c) { pulled += 65536; c.enqueue(new Uint8Array(65536).fill(32)); } }); // endless
+  const r2 = await getIndex(env, { fetch: async () => new Response(body, { status: 200 }) });
+  assert.deepEqual([r2.complete, r2.error.type], [false, 'too_large']);
+  assert.ok(pulled <= MAX_INDEX_BYTES + 4 * 65536, 'reading stopped near the cap');
+});

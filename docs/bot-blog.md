@@ -1,6 +1,6 @@
 # Bot blog: design
 
-Status: design only. Nothing described here is implemented yet.
+Status: implemented (stories S-1 to S-8). Deployment steps: `docs/bot-blog-deploy.md`.
 
 ## 1. Purpose and scope
 
@@ -87,7 +87,7 @@ Looser than the schemas (two relaxations):
 
 Stricter than the schemas (each makes a failed post, except that a bad date in the listing fails the listing):
 
-3. A post file over **256 KiB**.
+3. A post file over **256 KiB**, measured on the bytes actually downloaded (reading stops at the cap; the error is `too_large`). `index.json` has no limit in the note: it is capped at **2 MiB**, also on downloaded bytes (`MAX_INDEX_BYTES` in `src/botblog/feed.js`).
 4. A `body_markdown` over 200,000 characters (the existing article limit). The schema sets no maximum, and a row holds two copies of the body.
 5. A post whose `slug` differs from the index slug it was read under.
 6. `format: date-time` is checked (by default the schema dialect treats `format` as a note only).
@@ -322,19 +322,20 @@ the key equal to the path without its leading slash, so every key it can read st
 The code cannot show the bucket's own settings: confirm that it has no public access (public bucket URL or custom domain) before storing
 drafts in it.
 
-**When a post's image changes**, objects are written first (R2), then the rows (section 5), then the objects the row no longer names are deleted
-(neither `src_key` nor `key`, as returned by the write itself, not as read at the start of the run), in one multi-key delete.
+**When a post's image changes**, the new object is written first (R2), then the rows (section 5). **Ingest never deletes R2 objects.** An image
+superseded by a changed feed image stays in R2 as an unreferenced object: no route serves it (only keys named by a `bot_images` row are
+served), and it is left alone. The only delete is the owner's "Use molbot's version" in `/admin`, which removes the formerly served object.
 
-| Change | `src_key` | `key` (served) | Deleted |
+| Change | `src_key` | `key` (served) | Object left behind |
 |---|---|---|---|
-| Unedited, never-published draft gets a new image | New | New | The old object |
-| New image for an edited or published post | New | Unchanged | The previous unaccepted newer image, if any |
-| Owner chooses "Use molbot's version" with a newer stored image | Unchanged | Copies `src_key` | The formerly served object; its URL then returns 404 |
-| molbot removes the image, or the new one is skipped | NULL | NULL for an unedited draft, else unchanged | Whatever the row no longer names |
+| Unedited, never-published draft gets a new image | New | New | The old object, unreferenced |
+| New image for an edited or published post | New | Unchanged | The previous unaccepted newer image, if any, unreferenced |
+| Owner chooses "Use molbot's version" with a newer stored image | Unchanged | Copies `src_key` | Deleted by `/admin`: the formerly served object; its URL then returns 404 |
+| molbot removes the image, or the new one is skipped | NULL | NULL for an unedited draft, else unchanged | Whatever the row no longer names, unreferenced |
 | Unpublish or withdrawal | Unchanged | Unchanged | Nothing; rows and edits are kept |
 
-Keys are per post, so no other row can name a deleted object. A run that stops after the R2 write computes the same key next time and
-overwrites it. A failed delete leaves an orphan that no route serves; it is logged and left.
+Keys are per post, so no other row can name an unreferenced object. A run that stops after the R2 write computes the same key next time and
+overwrites it. A failed delete in `/admin` leaves an orphan that no route serves; it is logged and left.
 
 ## 9. Schedule and limits
 
@@ -364,16 +365,19 @@ together.
 | Read the listing (`index.json`) | 1 | 0 | 0 |
 | Read existing rows, joined to their image rows (no bodies) | 0 | 1 | 0 |
 | Read failure records | 0 | 1 | 0 |
-| Up to 8 posts: one get, one row write each | 8 | 8 | 0 |
-| Up to 8 images: one get, one put and one row write each if changed | 8 | 8 | 8 |
-| Delete superseded images (one multi-key delete) | 0 | 0 | 1 |
+| Up to `MAX_POSTS_PER_RUN` = 8 posts: one get, one post write each | 8 | 8 | 0 |
+| Up to 8 images: one get, one put, and one image-row write (batched with the post write) if changed | 8 | 8 | 8 |
 | Record failed posts (one statement) | 0 | 1 | 0 |
 | Delete failure records of posts read successfully (one statement) | 0 | 1 | 0 |
-| Withdrawal bookkeeping | 0 | 3 | 0 |
-| **Total (worst case)** | **17** | **23** | **9** |
+| Touch unchanged posts (one statement) | 0 | 1 | 0 |
+| Withdrawal bookkeeping (unpublish posts, unpublish their images, count missing runs: up to 3 statements) | 0 | 3 | 0 |
+| **Total (worst case)** | **17** | **24** | **8** |
 
-17 + 23 + 9 = 49, leaving 1 spare; each statement of a batch is counted. There are no retries
-within a run; the next run tries again. The object store is not enumerated: the index is the listing.
+17 + 24 + 8 = 49, leaving 1 spare; each statement of a batch is counted. D1: 2 reads, up to 8 x 2 in the per-post batches, and up to 6
+bookkeeping statements (the constants are in the header of `src/botblog/ingest.js`: `MAX_POSTS_PER_RUN`, `MAX_OBJECT_STORE_REQUESTS` = 17).
+There is **no delete step**: ingest never deletes R2 objects (section 8). There are no retries within a run; the next run tries again. The
+object store is not enumerated: the index is the listing. Feed requests do not follow redirects (`redirect: 'manual'`); any 3xx is the typed
+error `redirect`. Typed feed errors are listed in the header of `src/botblog/feed.js`.
 
 **No statement may bind a list of unknown length.** Lists (index slugs, failed slugs) are passed as one JSON parameter and expanded with
 `json_each`, never as `IN (?, ?, ...)`. This is new here: `db.js` uses `json_each` only to expand the stored `sites` column and compare it with one

@@ -1,11 +1,16 @@
 // Bot blog feed reader (docs/bot-blog.md sections 2, 3, 6 and 9). Read-only: SigV4 GET requests only, no HEAD.
 // The object store is not enumerated: the listing is one GET of index.json. Config comes from env bindings by name;
 // nothing is hard-coded. fetch is injectable (opts.fetch) for tests. Errors never carry credentials or signed headers.
+// Requests use redirect: 'manual': a signed request is never re-sent to a Location, and any 3xx is the typed error 'redirect'.
+// Typed errors ({type, ...}): not_configured, invalid, wrong_site, budget_exceeded, timeout, network, clock_skew, forbidden, server_error,
+// not_found, redirect, http_error, parse, too_large. Bodies are read in chunks and stop at the cap (real downloaded bytes): too_large.
 import { signGet, rfc3986 } from './sigv4.js';
 
 export const SITE = 'motethansen.com';
 export const PREFIX = `molbot/exports/sites/${SITE}/`;
 export const IMAGE_CAP_BYTES = 524288; // 512 KiB per image (section 8)
+export const MAX_POST_BYTES = 256 * 1024; // section 3, rule 3: a post file over 256 KiB
+export const MAX_INDEX_BYTES = 2 * 1024 * 1024; // section 3 names no limit for index.json: conservative 2 MiB
 export const MAX_OBJECT_STORE_REQUESTS = 17; // section 9 table: 1 index + 8 posts + 8 images
 export const MAX_POSTS_PER_RUN = 8;
 export const ENV_NAMES = ['MOLBOT_S3_ENDPOINT', 'MOLBOT_S3_BUCKET', 'MOLBOT_S3_REGION', 'MOLBOT_S3_ACCESS_KEY_ID', 'MOLBOT_S3_SECRET_ACCESS_KEY'];
@@ -71,12 +76,17 @@ async function request(c, key, opts) {
       secretAccessKey: c.MOLBOT_S3_SECRET_ACCESS_KEY,
       now: opts.now ? new Date(opts.now) : new Date(),
     });
-    res = await f(url, { method: 'GET', headers, signal: ctl.signal });
+    res = await f(url, { method: 'GET', headers, signal: ctl.signal, redirect: 'manual' });
   } catch {
     done();
     return { error: fail(ctl.signal.aborted ? 'timeout' : 'network') };
   }
   if (res.status >= 200 && res.status < 300) return { res, ctl, done };
+  if (res.status >= 300 && res.status < 400) { // never followed; the body is not read
+    done();
+    try { await res.body?.cancel(); } catch {}
+    return { error: fail('redirect', { status: res.status }) };
+  }
   let code = null;
   try {
     code = tag((await res.text()).slice(0, MAX_ERROR_BODY), 'Code');
@@ -131,14 +141,55 @@ function parseIndex(doc) {
   return { entries };
 }
 
-async function readJson(r) {
+// Reads the body in chunks and stops as soon as more than cap bytes have arrived (a Content-Length over the cap is refused before any read).
+// Returns {bytes, total} or {error}: too_large carries size = Content-Length when given, else cap + 1.
+async function readCapped(r, cap) {
+  const header = r.res.headers?.get?.('content-length');
+  const len = Number(header);
+  if (header != null && Number.isFinite(len) && len > cap) {
+    r.done();
+    try { await r.res.body?.cancel(); } catch {}
+    return { error: fail('too_large', { size: len }) };
+  }
   try {
-    const text = await r.res.text();
+    const reader = r.res.body?.getReader?.();
+    if (!reader) {
+      const buf = new Uint8Array(await r.res.arrayBuffer());
+      r.done();
+      if (buf.length > cap) return { error: fail('too_large', { size: cap + 1 }) };
+      return { bytes: buf, total: buf.length };
+    }
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > cap) {
+        r.done();
+        try { await reader.cancel(); } catch {}
+        return { error: fail('too_large', { size: cap + 1 }) };
+      }
+      chunks.push(value);
+    }
     r.done();
-    return { value: JSON.parse(text) };
-  } catch (e) {
+    const bytes = new Uint8Array(total);
+    let o = 0;
+    for (const ch of chunks) { bytes.set(ch, o); o += ch.length; }
+    return { bytes, total };
+  } catch {
     r.done();
-    return { error: fail(e instanceof SyntaxError ? 'parse' : r.ctl.signal.aborted ? 'timeout' : 'network') };
+    return { error: fail(r.ctl.signal.aborted ? 'timeout' : 'network') };
+  }
+}
+
+async function readJson(r, cap) {
+  const got = await readCapped(r, cap);
+  if (got.error) return got;
+  try {
+    return { value: JSON.parse(new TextDecoder().decode(got.bytes)) };
+  } catch {
+    return { error: fail('parse') };
   }
 }
 
@@ -152,7 +203,7 @@ export async function getIndex(env, opts = {}) {
     r.done();
     return { complete: false, error: fail('http_error', { status: r.res.status }) };
   }
-  const j = await readJson(r);
+  const j = await readJson(r, MAX_INDEX_BYTES);
   if (j.error) return { complete: false, error: j.error };
   const p = parseIndex(j.value);
   if (p.error) return { complete: false, error: p.error };
@@ -166,7 +217,7 @@ export async function getPost(env, slug, opts = {}) {
   if (typeof slug !== 'string' || !SLUG_RE.test(slug)) return { ok: false, error: fail('invalid', { reason: 'slug' }) };
   const r = await request(c, `${PREFIX}posts/${slug}.json`, opts);
   if (r.error) return { ok: false, error: r.error };
-  const j = await readJson(r);
+  const j = await readJson(r, MAX_POST_BYTES);
   if (j.error) return { ok: false, error: j.error };
   if (!isObj(j.value)) return { ok: false, error: fail('invalid', { reason: 'not_object' }) };
   if (j.value.site !== undefined && j.value.site !== SITE) return { ok: false, error: fail('wrong_site') };
@@ -183,40 +234,7 @@ export async function getImage(env, imagePath, opts = {}) {
   }
   const r = await request(c, PREFIX + imagePath, opts);
   if (r.error) return { ok: false, error: r.error };
-  const len = Number(r.res.headers?.get?.('content-length'));
-  if (r.res.headers?.get?.('content-length') != null && Number.isFinite(len) && len > IMAGE_CAP_BYTES) {
-    r.done();
-    try { await r.res.body?.cancel(); } catch {}
-    return { ok: false, error: fail('too_large', { size: len }) };
-  }
-  try {
-    const chunks = [];
-    let total = 0;
-    const reader = r.res.body?.getReader?.();
-    if (!reader) {
-      const buf = new Uint8Array(await r.res.arrayBuffer());
-      r.done();
-      if (buf.length > IMAGE_CAP_BYTES) return { ok: false, error: fail('too_large', { size: IMAGE_CAP_BYTES + 1 }) };
-      return { ok: true, bytes: buf, size: buf.length };
-    }
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.length;
-      if (total > IMAGE_CAP_BYTES) {
-        r.done();
-        try { await reader.cancel(); } catch {}
-        return { ok: false, error: fail('too_large', { size: IMAGE_CAP_BYTES + 1 }) };
-      }
-      chunks.push(value);
-    }
-    r.done();
-    const bytes = new Uint8Array(total);
-    let o = 0;
-    for (const ch of chunks) { bytes.set(ch, o); o += ch.length; }
-    return { ok: true, bytes, size: total };
-  } catch {
-    r.done();
-    return { ok: false, error: fail(r.ctl.signal.aborted ? 'timeout' : 'network') };
-  }
+  const got = await readCapped(r, IMAGE_CAP_BYTES);
+  if (got.error) return { ok: false, error: got.error };
+  return { ok: true, bytes: got.bytes, size: got.total };
 }
