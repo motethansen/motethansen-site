@@ -24,10 +24,9 @@ test("never throws, never mutates", () => {
   assert.equal(JSON.stringify(good), before);
 });
 
-test("required, title, unknown, site", () => {
+test("required, title, site", () => {
   assert.deepEqual(codes(mk(o => delete o.id)), ["MISSING_REQUIRED_FIELD"]);
   assert.deepEqual(codes(mk(o => delete o.title)), ["MISSING_TITLE"]);
-  assert.deepEqual(codes(mk(o => (o.extra = 1))), ["UNKNOWN_FIELD"]);
   assert.deepEqual(codes(mk(o => (o.site = "vizneo.com"))), ["WRONG_SITE"]);
   assert.equal(validateDraft(mk(o => (o.site = "motethansen.com"))).ok, true);
 });
@@ -98,4 +97,16 @@ test("bundled output has no dynamic code", t => {
   if (b.skip) return t.skip(`bundle check skipped: ${b.skip}`);
   assert.ok(b.text.includes("validateDraft"));
   assert.equal(noDynamicCode(b.text), true);
+});
+
+test("unknown fields are accepted and dropped at every level (MH-043)", () => {
+  const r = validateDraft(mk(o => {
+    o.extra = 1;
+    o.citations[0].extra = "x";
+    if (o.image) o.image.extra = true;
+  }));
+  assert.deepEqual(r, { ok: true, errors: [] });
+  assert.equal("UNKNOWN_FIELD" in ERROR_CODES, false);
+  assert.deepEqual(codes(mk(o => { o.extra = 1; o.site = "vizneo.com"; })), ["WRONG_SITE"]);
+  assert.deepEqual(codes(mk(o => { o.extra = 1; o.body_markdown = "x".repeat(200001); })), ["OVERSIZE_BODY"]);
 });

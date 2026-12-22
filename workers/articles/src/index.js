@@ -17,6 +17,7 @@ import { articlePage, feedEntry, rssFeed, listPage } from "./templates.js";
 import { siteOf, ENABLED_SITES } from "./sites.js";
 import { blogRoute } from "./blog.js";
 import { timingSafeEqualStr } from "../../../shared/admin-core.js";
+import { runIngest } from "../../../src/botblog/ingest.js";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const html = (body, status = 200, extra = {}) => new Response(body, {
@@ -24,6 +25,10 @@ const html = (body, status = 200, extra = {}) => new Response(body, {
 });
 
 export default {
+  // Cron trigger (wrangler.toml [triggers]): bot-blog ingest, docs/bot-blog.md section 9.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runIngest(env, Math.floor(Date.now() / 1000)).catch(e => console.error("[botblog] ingest", e?.stack || e)));
+  },
   async fetch(request, env) {
     try {
       return await route(request, env);
