@@ -94,7 +94,7 @@ test('2a. invalid items are recorded in bot_failures (errors in the log), skippe
   assert.equal(first.result.picked, MAX_POSTS_PER_RUN);
   assert.equal(first.result.failed, MAX_POSTS_PER_RUN);
   assert.equal(first.result.inserted, 0);
-  assert.ok(first.warn.some(l => /bad-00 invalid: .*MISSING|bad-00 invalid: .+/.test(l)), first.warn.join('\n')); // validator errors are logged
+  assert.ok(first.warn.some(l => /bad-00 invalid: .+/.test(l)), first.warn.join('\n')); // validator errors are logged
   assert.deepEqual(q(env, 'SELECT src_slug, fail_count, last_checked_at FROM bot_failures').map(r => [r.fail_count, r.last_checked_at]),
     Array(MAX_POSTS_PER_RUN).fill([1, 1000]));
   // the failing items go to the back: within three runs every valid item is in, and no failing item is picked twice before the others were tried
