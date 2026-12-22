@@ -114,3 +114,32 @@ test("bad usage exits 2", () => {
   const r2 = spawnSync("python3", [SCRIPT, "not-a-url"], { encoding: "utf8" });
   assert.equal(r2.status, 2);
 });
+
+test("a deceptive content-type prefix (text/html-not-html) fails", async () => {
+  const bad = (req, res) => {
+    const body = req.url === "/blog" ? "<h1>Bot blog</h1>" : "x";
+    res.writeHead(req.url === "/blog" ? 200 : 404, { "content-type": "text/html-not-html" });
+    res.end(body);
+  };
+  const { server, url } = await serve(bad);
+  const viz = await serve(vizneoGood);
+  try {
+    const r = await run(url, "--vizneo-url", viz.url);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /FAIL blog-index/, r.out);
+  } finally { server.close(); viz.server.close(); }
+});
+
+test("sends a browser-like User-Agent, not Python's default", async () => {
+  const seen = [];
+  const spy = (req, res) => { seen.push(req.headers["user-agent"] || ""); good(req, res); };
+  const { server, url } = await serve(spy);
+  const viz = await serve(vizneoGood);
+  try {
+    const r = await run(url, "--vizneo-url", viz.url);
+    assert.equal(r.status, 0, r.out);
+    assert.ok(seen.length >= 2, "server saw requests");
+    for (const ua of seen) assert.match(ua, /^Mozilla\/5\.0/, ua);
+    assert.ok(!seen.some((ua) => /Python-urllib/.test(ua)));
+  } finally { server.close(); viz.server.close(); }
+});

@@ -23,6 +23,8 @@ EXPECT_VIZNEO_WRITING_STATUS = 200
 TIMEOUT = 10
 DEFAULT_VIZNEO_URL = "https://vizneo.com"
 HEADING_TEXT = "Bot blog"
+# Python's default User-Agent gets 403 from Cloudflare, so send a browser-like one.
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -35,7 +37,7 @@ _opener = urllib.request.build_opener(NoRedirect)
 
 def fetch(url, want_body=False):
     """GET url. Returns (status, content_type, body, error)."""
-    req = urllib.request.Request(url, method="GET")
+    req = urllib.request.Request(url, method="GET", headers={"User-Agent": USER_AGENT})
     try:
         resp = _opener.open(req, timeout=TIMEOUT)
     except urllib.error.HTTPError as e:
@@ -56,7 +58,8 @@ def fetch(url, want_body=False):
 
 
 def media_ok(ctype, expected):
-    return ctype.strip().lower().startswith(expected)
+    """Exact media type match: ignore only ';' parameters such as charset."""
+    return ctype.split(";", 1)[0].strip().lower() == expected
 
 
 def report(ok, name, url, status, ctype, note=""):
