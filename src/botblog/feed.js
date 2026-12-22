@@ -1,0 +1,222 @@
+// Bot blog feed reader (docs/bot-blog.md sections 2, 3, 6 and 9). Read-only: SigV4 GET requests only, no HEAD.
+// The object store is not enumerated: the listing is one GET of index.json. Config comes from env bindings by name;
+// nothing is hard-coded. fetch is injectable (opts.fetch) for tests. Errors never carry credentials or signed headers.
+import { signGet, rfc3986 } from './sigv4.js';
+
+export const SITE = 'motethansen.com';
+export const PREFIX = `molbot/exports/sites/${SITE}/`;
+export const IMAGE_CAP_BYTES = 524288; // 512 KiB per image (section 8)
+export const MAX_OBJECT_STORE_REQUESTS = 17; // section 9 table: 1 index + 8 posts + 8 images
+export const MAX_POSTS_PER_RUN = 8;
+export const ENV_NAMES = ['MOLBOT_S3_ENDPOINT', 'MOLBOT_S3_BUCKET', 'MOLBOT_S3_REGION', 'MOLBOT_S3_ACCESS_KEY_ID', 'MOLBOT_S3_SECRET_ACCESS_KEY'];
+const CLOCK_SKEW_CODES = ['RequestTimeTooSkewed', 'RequestExpired'];
+const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/; // same rule as validate.js (section 3 / BAD_SLUG)
+const IMAGE_PATH_RE = /^images\/[a-z0-9-]+\.png$/; // same rule as validate.js
+const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?Z$/;
+const DEFAULT_TIMEOUT_MS = 10000;
+const MAX_ERROR_BODY = 4096;
+
+// planBudget({posts, images, index}) -> {requests, cap, withinBudget}. Worst case is {1, 8, 8} = 17.
+export function planBudget({ index = 1, posts = 0, images = 0 } = {}) {
+  const requests = index + posts + images;
+  return { requests, cap: MAX_OBJECT_STORE_REQUESTS, withinBudget: requests <= MAX_OBJECT_STORE_REQUESTS };
+}
+
+const fail = (type, extra = {}) => ({ type, ...extra });
+
+function config(env) {
+  const c = {};
+  for (const n of ENV_NAMES) {
+    const v = env && env[n];
+    if (typeof v !== 'string' || v.trim() === '') return null;
+    c[n] = v.trim();
+  }
+  return c;
+}
+
+function objectUrl(c, key) {
+  const base = c.MOLBOT_S3_ENDPOINT.replace(/\/+$/, '');
+  return `${base}/${rfc3986(c.MOLBOT_S3_BUCKET)}/${key.split('/').map(rfc3986).join('/')}`;
+}
+
+// Per-run request counter, optional: opts.budget = {used, cap}. Shared by the three getters.
+function spend(opts) {
+  const b = opts.budget;
+  if (!b) return true;
+  const cap = b.cap ?? MAX_OBJECT_STORE_REQUESTS;
+  if ((b.used || 0) >= cap) return false;
+  b.used = (b.used || 0) + 1;
+  return true;
+}
+
+const tag = (xml, name) => {
+  const m = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(xml);
+  return m ? m[1] : null;
+};
+
+// One signed GET. Returns {res, timer, ctl} on 2xx (caller reads the body, then calls done()) or {error}.
+async function request(c, key, opts) {
+  if (!spend(opts)) return { error: fail('budget_exceeded', { limit: opts.budget.cap ?? MAX_OBJECT_STORE_REQUESTS }) };
+  const f = opts.fetch || globalThis.fetch;
+  const url = objectUrl(c, key);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const done = () => clearTimeout(timer);
+  let res;
+  try {
+    const headers = await signGet({
+      url,
+      region: c.MOLBOT_S3_REGION,
+      accessKeyId: c.MOLBOT_S3_ACCESS_KEY_ID,
+      secretAccessKey: c.MOLBOT_S3_SECRET_ACCESS_KEY,
+      now: opts.now ? new Date(opts.now) : new Date(),
+    });
+    res = await f(url, { method: 'GET', headers, signal: ctl.signal });
+  } catch {
+    done();
+    return { error: fail(ctl.signal.aborted ? 'timeout' : 'network') };
+  }
+  if (res.status >= 200 && res.status < 300) return { res, ctl, done };
+  let code = null;
+  try {
+    code = tag((await res.text()).slice(0, MAX_ERROR_BODY), 'Code');
+  } catch {}
+  done();
+  const status = res.status;
+  if (code && CLOCK_SKEW_CODES.includes(code)) return { error: fail('clock_skew', { status }) };
+  if (status === 403) return { error: fail('forbidden', { status }) };
+  if (status >= 500) return { error: fail('server_error', { status }) };
+  if (status === 404) return { error: fail('not_found', { status }) };
+  return { error: fail('http_error', { status }) };
+}
+
+const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+const nonEmptyStr = (v) => typeof v === 'string' && v.length > 0;
+
+function validDateTimeZ(s) {
+  const m = DATE_RE.exec(s);
+  if (!m) return false;
+  const [y, mo, d, h, mi, se] = m.slice(1, 7).map(Number);
+  if (h > 23 || mi > 59 || se > 60) return false;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+
+// post-index.v1, minimal checks from section 3 (validate.js only validates whole posts, so these are local):
+// schema_version 1; each entry has a valid slug and a non-empty title; approved_at optional, but if present a UTC date-time;
+// unknown fields accepted and dropped. The entry array is `entries` (or `posts`); the note does not name it.
+// Returns {entries} or {error}.
+function parseIndex(doc) {
+  if (!isObj(doc)) return { error: fail('invalid', { reason: 'not_object' }) };
+  if (doc.schema_version !== 1) return { error: fail('invalid', { reason: 'schema_version' }) };
+  if (doc.site !== undefined && doc.site !== SITE) return { error: fail('wrong_site') };
+  const list = Array.isArray(doc.entries) ? doc.entries : Array.isArray(doc.posts) ? doc.posts : null;
+  if (!list) return { error: fail('invalid', { reason: 'entries' }) };
+  const entries = [];
+  const seen = new Set();
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (!isObj(e)) return { error: fail('invalid', { reason: 'entry', index: i }) };
+    if (typeof e.slug !== 'string' || !SLUG_RE.test(e.slug) || [...e.slug].length > 100) return { error: fail('invalid', { reason: 'slug', index: i }) };
+    if (!nonEmptyStr(e.title)) return { error: fail('invalid', { reason: 'title', index: i }) };
+    if (e.approved_at !== undefined && (typeof e.approved_at !== 'string' || !validDateTimeZ(e.approved_at))) {
+      return { error: fail('invalid', { reason: 'approved_at', index: i }) };
+    }
+    if (seen.has(e.slug)) return { error: fail('invalid', { reason: 'duplicate_slug', index: i }) };
+    seen.add(e.slug);
+    const out = { slug: e.slug, title: e.title };
+    if (e.approved_at !== undefined) out.approved_at = e.approved_at;
+    entries.push(out);
+  }
+  return { entries };
+}
+
+async function readJson(r) {
+  try {
+    const text = await r.res.text();
+    r.done();
+    return { value: JSON.parse(text) };
+  } catch (e) {
+    r.done();
+    return { error: fail(e instanceof SyntaxError ? 'parse' : r.ctl.signal.aborted ? 'timeout' : 'network') };
+  }
+}
+
+// getIndex(env, opts) -> {complete:true, empty, entries} | {complete:false, error}. One GET; never partial entries.
+export async function getIndex(env, opts = {}) {
+  const c = config(env);
+  if (!c) return { complete: false, error: fail('not_configured') };
+  const r = await request(c, PREFIX + 'index.json', opts);
+  if (r.error) return { complete: false, error: r.error };
+  if (r.res.status !== 200) {
+    r.done();
+    return { complete: false, error: fail('http_error', { status: r.res.status }) };
+  }
+  const j = await readJson(r);
+  if (j.error) return { complete: false, error: j.error };
+  const p = parseIndex(j.value);
+  if (p.error) return { complete: false, error: p.error };
+  return { complete: true, empty: p.entries.length === 0, entries: p.entries };
+}
+
+// getPost(env, slug, opts) -> {ok:true, post} | {ok:false, error}. One GET of posts/<slug>.json.
+export async function getPost(env, slug, opts = {}) {
+  const c = config(env);
+  if (!c) return { ok: false, error: fail('not_configured') };
+  if (typeof slug !== 'string' || !SLUG_RE.test(slug)) return { ok: false, error: fail('invalid', { reason: 'slug' }) };
+  const r = await request(c, `${PREFIX}posts/${slug}.json`, opts);
+  if (r.error) return { ok: false, error: r.error };
+  const j = await readJson(r);
+  if (j.error) return { ok: false, error: j.error };
+  if (!isObj(j.value)) return { ok: false, error: fail('invalid', { reason: 'not_object' }) };
+  if (j.value.site !== undefined && j.value.site !== SITE) return { ok: false, error: fail('wrong_site') };
+  return { ok: true, post: j.value };
+}
+
+// getImage(env, imagePath, opts) -> {ok:true, bytes:Uint8Array, size} | {ok:false, error}. Reading stops past the cap:
+// too_large carries size = Content-Length when the header gave it, otherwise IMAGE_CAP_BYTES + 1 (section 5).
+export async function getImage(env, imagePath, opts = {}) {
+  const c = config(env);
+  if (!c) return { ok: false, error: fail('not_configured') };
+  if (typeof imagePath !== 'string' || imagePath.includes('..') || imagePath.startsWith('/') || !IMAGE_PATH_RE.test(imagePath)) {
+    return { ok: false, error: fail('invalid', { reason: 'image_path' }) };
+  }
+  const r = await request(c, PREFIX + imagePath, opts);
+  if (r.error) return { ok: false, error: r.error };
+  const len = Number(r.res.headers?.get?.('content-length'));
+  if (r.res.headers?.get?.('content-length') != null && Number.isFinite(len) && len > IMAGE_CAP_BYTES) {
+    r.done();
+    try { await r.res.body?.cancel(); } catch {}
+    return { ok: false, error: fail('too_large', { size: len }) };
+  }
+  try {
+    const chunks = [];
+    let total = 0;
+    const reader = r.res.body?.getReader?.();
+    if (!reader) {
+      const buf = new Uint8Array(await r.res.arrayBuffer());
+      r.done();
+      if (buf.length > IMAGE_CAP_BYTES) return { ok: false, error: fail('too_large', { size: IMAGE_CAP_BYTES + 1 }) };
+      return { ok: true, bytes: buf, size: buf.length };
+    }
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > IMAGE_CAP_BYTES) {
+        r.done();
+        try { await reader.cancel(); } catch {}
+        return { ok: false, error: fail('too_large', { size: IMAGE_CAP_BYTES + 1 }) };
+      }
+      chunks.push(value);
+    }
+    r.done();
+    const bytes = new Uint8Array(total);
+    let o = 0;
+    for (const ch of chunks) { bytes.set(ch, o); o += ch.length; }
+    return { ok: true, bytes, size: total };
+  } catch {
+    r.done();
+    return { ok: false, error: fail(r.ctl.signal.aborted ? 'timeout' : 'network') };
+  }
+}
