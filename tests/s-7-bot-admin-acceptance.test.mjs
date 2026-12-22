@@ -88,7 +88,7 @@ test("4. title-only save works with a 1-character or reserved slug; changed addr
 
 test("5. after a rename src_slug (molbot's original address) is kept and the old address redirects", async () => {
   const env = makeEnv(); addBot(env, "m1", "molbot-address");
-  await post(env, "/api/admin/bot-posts/m1/publish", { version: "1" });
+  await post(env, "/api/admin/bot-posts/m1/publish", { version: "1", title: "Title molbot-address", slug: "molbot-address", body: "Mine body" });
   await post(env, "/api/admin/bot-posts/m1/save", { version: "2", title: "T", slug: "my-address", body: "b" });
   assert.equal(row(env, "m1").src_slug, "molbot-address");
   const r = await route(new Request("https://motethansen.com/blog/molbot-address"), env);
@@ -131,7 +131,7 @@ test("7. keep mine clears the flag, owner fields and image unchanged", async () 
 
 test("8. publishing with has_newer_source set publishes the owner's version", async () => {
   const env = makeEnv(); addBot(env, "m1", "flagged", { newer: 1 });
-  assert.equal((await post(env, "/api/admin/bot-posts/m1/publish", { version: "1" })).status, 303);
+  assert.equal((await post(env, "/api/admin/bot-posts/m1/publish", { version: "1", title: "Title flagged", slug: "flagged", body: "Mine body" })).status, 303);
   const p = row(env, "m1");
   assert.deepEqual([p.status, p.title, p.body_md], ["published", "Title flagged", "Mine body"]);
   const t = await (await route(new Request("https://motethansen.com/blog/flagged"), env)).text();

@@ -61,7 +61,7 @@ test("save: version checked; 409 re-renders stored values plus the typed text", 
   r = await post(env, "/api/admin/bot-posts/id000/save", { version: "1", title: "Lost?", slug: "lost-slug", body: "Typed text" });
   assert.equal(r.status, 409);
   const t = await r.text();
-  assert.match(t, /This post changed since you opened it/); assert.match(t, /value="New"/); assert.match(t, /Typed text/);
+  assert.match(t, /This post changed since you opened it/); assert.match(t, /<h1>New<\/h1>/); assert.match(t, /name="title" value="Lost\?"/); assert.match(t, /<textarea[^>]*>Typed text<\/textarea>/); assert.match(t, /Your unsaved text/);
   assert.equal(row(env, "id000").title, "New");
   r = await post(env, "/api/admin/bot-posts/id000/save", { version: "2", title: "", slug: "x", body: "b" });
   assert.equal(r.status, 400);
@@ -70,9 +70,9 @@ test("save: version checked; 409 re-renders stored values plus the typed text", 
 
 test("publish, unpublish; publish needs the current version", async () => {
   const { env } = seed();
-  assert.equal((await post(env, "/api/admin/bot-posts/id000/publish", { version: "9" })).status, 409);
+  assert.equal((await post(env, "/api/admin/bot-posts/id000/publish", { version: "9", title: "T", slug: "post-0", body: "Mine body" })).status, 409);
   assert.equal(row(env, "id000").status, "draft");
-  assert.equal((await post(env, "/api/admin/bot-posts/id000/publish", { version: "1" })).status, 303);
+  assert.equal((await post(env, "/api/admin/bot-posts/id000/publish", { version: "1", title: "Title post-0", slug: "post-0", body: "Mine body" })).status, 303);
   assert.equal(row(env, "id000").status, "published");
   assert.equal((await post(env, "/api/admin/bot-posts/id000/unpublish", {})).status, 303);
   assert.equal(row(env, "id000").status, "unpublished");
@@ -167,7 +167,7 @@ test("title-only save keeps an unchanged short or reserved slug; a changed slug 
 test("publish while the newer flag is set publishes the owner's version, flag left as is", async () => {
   const { env, add } = seed(0);
   add(POST, "flagged", { newer: 1 }); addImage(env, { key: KEY, newer: true });
-  assert.equal((await post(env, `/api/admin/bot-posts/${POST}/publish`, { version: "1" })).status, 303);
+  assert.equal((await post(env, `/api/admin/bot-posts/${POST}/publish`, { version: "1", title: "Title flagged", slug: "flagged", body: "Mine body" })).status, 303);
   const r = row(env, POST);
   assert.equal(r.status, "published"); assert.equal(r.has_newer_source, 1); assert.equal(r.body_md, "Mine body");
   const t = await (await get(env, `/api/admin/bot-posts/${POST}`)).text();
@@ -177,7 +177,7 @@ test("publish while the newer flag is set publishes the owner's version, flag le
 test("renamed address: the old (molbot) address redirects through the public route", async () => {
   const { env, add } = seed(0);
   add(POST, "molbot-address");
-  await post(env, `/api/admin/bot-posts/${POST}/publish`, { version: "1" });
+  await post(env, `/api/admin/bot-posts/${POST}/publish`, { version: "1", title: "Title molbot-address", slug: "molbot-address", body: "Mine body" });
   await post(env, `/api/admin/bot-posts/${POST}/save`, { version: "2", title: "T", slug: "my-address", body: "b" });
   assert.equal(row(env, POST).src_slug, "molbot-address");
   const pub = p => route(new Request(`https://motethansen.com${p}`), env);

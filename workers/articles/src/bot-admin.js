@@ -89,11 +89,11 @@ async function imageView(env, id, src) {
   return new Response(obj.body, { headers: { ...HEADERS, "Content-Type": type } });
 }
 
-async function editorView(env, id, { message = "", mine = null, status = 200 } = {}) {
+async function editorView(env, id, { message = "", mine = null, status = 200, formVersion = null } = {}) {
   const p = await getPost(env, id);
   if (!p) return missing();
   const img = await getImage(env, id);
-  const hidden = `<input type="hidden" name="version" value="${p.version}">`;
+  const hidden = `<input type="hidden" name="version" value="${formVersion ?? p.version}">`;
   const form = (action, label, extra = "") => `<form method="post" action="${BASE}/${esc(id)}/${action}">${hidden}<button type="submit">${label}</button>${extra}</form>`;
   const newer = p[COLS.newer] || (img && img[COLS.newer]);
   const imgTag = (src, alt) => `<img src="${BASE}/${esc(id)}/image${src ? "?src=1" : ""}" alt="${esc(alt || "")}" class="bot-img">`;
@@ -115,11 +115,12 @@ async function editorView(env, id, { message = "", mine = null, status = 200 } =
     ${message ? `<p class="msg" role="alert"><strong>${esc(message)}</strong></p>` : ""}${notes}
     <p><span class="chip ${p[COLS.status] === "published" ? "published" : ""}">${esc(p[COLS.status])}</span> · <a href="${BASE}/${esc(id)}/failures">Import failures</a></p>
     <form method="post" action="${BASE}/${esc(id)}/save">${hidden}
-      <label for="title">Title</label><input id="title" name="title" value="${esc(p[COLS.title])}" maxlength="200" required>
-      <label for="slug">Address (slug)</label><input id="slug" name="slug" value="${esc(p[COLS.slug])}" maxlength="100" required>
-      <label for="body">Text (Markdown)</label><textarea id="body" name="body" rows="24" required>${esc(p[COLS.body])}</textarea>
-      <button type="submit">Save</button></form>
-    <div>${p[COLS.status] === "published" ? form("unpublish", "Unpublish") : form("publish", "Publish")}</div>
+      <label for="title">Title</label><input id="title" name="title" value="${esc(mine ? mine.title : p[COLS.title])}" maxlength="200" required>
+      <label for="slug">Address (slug)</label><input id="slug" name="slug" value="${esc(mine ? mine.slug : p[COLS.slug])}" maxlength="100" required>
+      <label for="body">Text (Markdown)</label><textarea id="body" name="body" rows="24" required>${esc(mine ? mine.body : p[COLS.body])}</textarea>
+      <button type="submit">Save</button>
+      ${p[COLS.status] === "published" ? "" : `<button type="submit" formaction="${BASE}/${esc(id)}/publish">Save and publish</button>`}</form>
+    ${p[COLS.status] === "published" ? `<div>${form("unpublish", "Unpublish")}</div><p>Unpublish takes the stored version down; it does not save edits typed above.</p>` : ""}
     ${preview}${compare}${lost}`, status);
 }
 
@@ -131,7 +132,7 @@ async function write(request, env, id, action, now) {
   const post = await getPost(env, id);
   if (!post) return missing();
   const back = () => new Response(null, { status: 303, headers: { Location: `${BASE}/${id}`, ...HEADERS } });
-  const stale = (r, mine) => editorView(env, id, { message: r.message, mine, status: r.status });
+  const stale = (r, mine) => editorView(env, id, { message: r.message, mine, status: r.status, formVersion: version });
 
   if (action === "unpublish") {
     await setPublished(env.DB, { id, published: false }, now);
@@ -139,16 +140,15 @@ async function write(request, env, id, action, now) {
   }
   if (!Number.isInteger(version) || version < 1) return page("<h1>Bad request</h1>", 400);
 
-  if (action === "save") {
+  if (action === "save" || action === "publish") {
     const mine = { title: text("title"), slug: text("slug"), body: text("body") };
     const v = validateBotPostSave(mine, { slug: post[COLS.slug] }, { reserved: RESERVED });
-    if (!v.ok) return editorView(env, id, { message: v.errors.join(" "), mine, status: 400 });
-    const r = await saveBotPost(env.DB, { id, version, title: mine.title.trim(), body: mine.body, slug: mine.slug }, now);
+    if (!v.ok) return editorView(env, id, { message: v.errors.join(" "), mine, status: 400, formVersion: version });
+    const r = await saveBotPost(env.DB, { id, version, title: mine.title.trim(), body: mine.body, slug: mine.slug, publish: action === "publish" }, now);
     return r.ok ? back() : stale(r, mine);
   }
   let r;
-  if (action === "publish") r = await setPublished(env.DB, { id, version, published: true }, now);
-  else if (action === "keep-mine") r = await keepMine(env.DB, { id, version }, now);
+  if (action === "keep-mine") r = await keepMine(env.DB, { id, version }, now);
   else r = await useMolbotVersion(env.DB, env.MEDIA, { id, version }, now, (what, data) => console.error("[botblog]", what, data));
   return r.ok ? back() : stale(r, null);
 }

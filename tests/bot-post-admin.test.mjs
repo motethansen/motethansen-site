@@ -213,3 +213,102 @@ test("listBotPosts: newest first, 20 per page, failure count by src_slug, page c
   assert.equal(p2.rows.length, 1);
   assert.equal(p2.hasOlder, false);
 });
+
+// ---- editor and handler: Publish carries the typed edits (docs/bot-blog.md section 4) ----
+import { botAdminRoute } from "../workers/articles/src/bot-admin.js";
+
+const HOST = "https://motethansen.com";
+async function send(db, action, fields, now = 60) {
+  const body = new URLSearchParams(fields);
+  const req = new Request(`${HOST}/api/admin/bot-posts/m1/${action}`, { method: "POST", body });
+  const res = await botAdminRoute(req, { DB: db, MEDIA: r2([]) }, `bot-posts/m1/${action}`, now);
+  return { res, html: await res.text() };
+}
+
+test("editor: Publish is a button of the editor form, Unpublish stays a separate takedown form", async () => {
+  const db = d1(); seed(db);
+  const html = await (await botAdminRoute(new Request(`${HOST}/api/admin/bot-posts/m1`), { DB: db }, "bot-posts/m1")).text();
+  const main = html.match(/<form method="post" action="[^"]*\/save">[\s\S]*?<\/form>/)[0];
+  assert.match(main, /name="title"/);
+  assert.match(main, /name="version"/);
+  assert.match(main, /formaction="[^"]*\/m1\/publish"/);
+  assert.doesNotMatch(html, /<form[^>]*\/publish"/);
+  db.sqlite.prepare("UPDATE bot_posts SET status = 'published'").run();
+  const pub = await (await botAdminRoute(new Request(`${HOST}/api/admin/bot-posts/m1`), { DB: db }, "bot-posts/m1")).text();
+  assert.match(pub, /<form[^>]*\/unpublish"/);
+});
+
+test("publish with edited title, body and address saves and publishes together, version bumped once", async () => {
+  const db = d1(); seed(db, { key: "bot-images/p/a.png" });
+  const { res } = await send(db, "publish", { version: "1", title: " New title ", slug: "new-address", body: "New body" });
+  assert.equal(res.status, 303);
+  const p = post(db);
+  assert.equal(p.title, "New title");
+  assert.equal(p.body_md, "New body");
+  assert.equal(p.slug, "new-address");
+  assert.equal(p.status, "published");
+  assert.equal(p.version, 2);
+  assert.equal(p.first_published_at, 60);
+  assert.ok(p.owner_edited_at);
+  assert.equal(image(db).status, "published");
+});
+
+test("publish with a stale version is 409, keeps the typed text in the form, and changes nothing", async () => {
+  const db = d1(); seed(db, { key: "bot-images/p/a.png" });
+  db.sqlite.prepare("UPDATE bot_posts SET version = 2").run();
+  const before = post(db);
+  const { res, html } = await send(db, "publish", { version: "1", title: "Typed title", slug: "typed-slug", body: "Typed body" });
+  assert.equal(res.status, 409);
+  assert.match(html, /This post changed since you opened it/);
+  assert.match(html, /name="title" value="Typed title"/);
+  assert.match(html, /name="slug" value="typed-slug"/);
+  assert.match(html, /<textarea[^>]*>Typed body<\/textarea>/);
+  assert.match(html, /Your unsaved text/);
+  assert.match(html, /name="version" value="1"/); // resubmitting without a reload is refused again
+  assert.deepEqual(post(db), before);
+  assert.equal(image(db).status, "draft");
+});
+
+test("publish with an invalid new address saves nothing, publishes nothing, and keeps the typed text", async () => {
+  const db = d1(); seed(db);
+  const before = post(db);
+  const { res, html } = await send(db, "publish", { version: "1", title: "Typed", slug: "Bad Slug!", body: "Typed body" });
+  assert.equal(res.status, 400);
+  assert.match(html, /address \(slug\)/);
+  assert.match(html, /name="slug" value="Bad Slug!"/);
+  assert.deepEqual(post(db), before);
+  const empty = await send(db, "publish", { version: "1", title: "  ", slug: "my-post", body: "x" });
+  assert.equal(empty.res.status, 400);
+  assert.deepEqual(post(db), before);
+  const taken = (seed(db, { id: "m2", slug: "other" }), await send(db, "publish", { version: "1", title: "T", slug: "other", body: "b" }));
+  assert.equal(taken.res.status, 409);
+  assert.deepEqual(post(db), before);
+});
+
+test("publish with a title-only change keeps a stored short slug", async () => {
+  const db = d1(); seed(db, { slug: "ab" });
+  const { res } = await send(db, "publish", { version: "1", title: "Better", slug: "ab", body: "Mine body" });
+  assert.equal(res.status, 303);
+  assert.equal(post(db).status, "published");
+  assert.equal(post(db).slug, "ab");
+});
+
+test("unpublish follows the note: version-free takedown that does not save edits", async () => {
+  const db = d1(); seed(db, { status: "published" });
+  const { res } = await send(db, "unpublish", { version: "99", title: "Typed", slug: "typed", body: "Typed body" });
+  assert.equal(res.status, 303);
+  assert.equal(post(db).status, "unpublished");
+  assert.equal(post(db).title, "Mine");
+});
+
+test("publish with has_newer_source=1 saves the typed text, keeps the flag, publishes the owner's version", async () => {
+  const db = d1(); seed(db, { newer: 1, key: "bot-images/p/old.png", src_key: "bot-images/p/new.png" });
+  const { res } = await send(db, "publish", { version: "1", title: "Mine", slug: "my-post", body: "Edited mine" });
+  assert.equal(res.status, 303);
+  const p = post(db);
+  assert.equal(p.has_newer_source, 1);
+  assert.equal(p.body_md, "Edited mine");
+  assert.equal(p.status, "published");
+  assert.equal(image(db).has_newer_source, 1);
+  assert.equal(image(db).key, "bot-images/p/old.png");
+});

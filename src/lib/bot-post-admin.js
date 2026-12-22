@@ -83,7 +83,10 @@ async function runAll(db, stmts) {
 // The image row is written first, guarded by the post's version, because the post statement bumps it.
 const imageGuard = `${C.id} = ? AND EXISTS (SELECT 1 FROM ${C.posts} WHERE ${C.id} = ? AND ${C.version} = ?)`;
 
-export async function saveBotPost(db, { id, version, title, body, slug }, now) {
+// With `publish: true` the save and the status change are one conditional write: the post UPDATE (and the image status
+// UPDATE before it) carry `version = ?`, so a stale version saves nothing and publishes nothing. The version goes up once.
+// has_newer_source is left as it is.
+export async function saveBotPost(db, { id, version, title, body, slug, publish = false }, now) {
   const row = await db.prepare(`SELECT ${C.slug} AS slug FROM ${C.posts} WHERE ${C.id} = ?`).bind(id).first();
   const newSlug = slug === undefined || slug === null ? row?.slug : slug;
   if (row && newSlug !== row.slug) {
@@ -94,14 +97,24 @@ export async function saveBotPost(db, { id, version, title, body, slug }, now) {
       `SELECT 1 AS x FROM ${C.posts} WHERE ${C.srcSlug} = ? AND ${C.id} <> ? AND ${C.firstPublishedAt} IS NOT NULL`).bind(newSlug, id).first();
     if (redirect) return conflict("This address is the source address of another published post. Choose another.");
   }
+  const pubSql = publish ? `, ${C.status} = 'published', ${C.firstPublishedAt} = COALESCE(${C.firstPublishedAt}, ?), ${C.publishedAt} = ?` : "";
   const sql = `UPDATE ${C.posts} SET
       ${C.editedAt} = CASE WHEN ${C.title} <> ? OR ${C.body} <> ? OR ${C.slug} <> ? THEN ? ELSE ${C.editedAt} END,
-      ${C.title} = ?, ${C.body} = ?, ${C.slug} = ?,
+      ${C.title} = ?, ${C.body} = ?, ${C.slug} = ?${pubSql},
       ${C.version} = ${C.version} + 1, ${C.updatedAt} = ?
     WHERE ${C.id} = ? AND ${C.version} = ?`;
+  const args = [title, body, newSlug, now, title, body, newSlug, ...(publish ? [now, now] : []), now, id, version];
   let res;
   try {
-    res = await db.prepare(sql).bind(title, body, newSlug, now, title, body, newSlug, now, id, version).run();
+    if (publish) {
+      const rs = await runAll(db, [
+        db.prepare(`UPDATE ${C.images} SET ${C.status} = 'published', ${C.updatedAt} = ? WHERE ${imageGuard}`).bind(now, id, id, version),
+        db.prepare(sql).bind(...args),
+      ]);
+      res = rs[1];
+    } else {
+      res = await db.prepare(sql).bind(...args).run();
+    }
   } catch (e) {
     if (isConstraint(e)) return conflict("This address is already used by another post.");
     throw e;
