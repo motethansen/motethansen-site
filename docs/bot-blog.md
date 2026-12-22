@@ -154,10 +154,13 @@ The snapshot key and the served key are separate so that a new image from molbot
 |---|---|
 | `src_slug` | TEXT PRIMARY KEY |
 | `fail_count` | INTEGER NOT NULL (failed attempts since the last success) |
-| `last_checked_at` | INTEGER NOT NULL (time of the latest failed attempt) |
+| `last_checked_at` | INTEGER NOT NULL (time of the latest failed attempt, or of the latest run that skipped it unchanged) |
+| `source_hash` | TEXT, nullable (added by migration 0005): hash of the failing source content, computed like a post's; NULL for a transient failure |
+| `last_error` | TEXT, nullable (added by migration 0005): validator error codes and short messages, at most 500 characters, never post text |
 
 One record per index slug whose post failed to fetch or validate, whether or not a `bot_posts` row holds that slug. A successful read of the
-slug deletes it. It is used only to order the queue (section 9) and to show the owner what is failing.
+slug deletes it. It orders the queue (section 9), shows the owner what is failing and why, and stops an unchanged invalid post from being
+tried again (section 5).
 
 ### Indexes
 
@@ -233,7 +236,8 @@ The route accepts any slug the schema allows (1 to 100 characters). Collisions:
 | Withdrawn (section 6) | `published` becomes `unpublished`; a draft stays a draft. Set `withdrawn_at`. Row and edits are kept |
 | Withdrawn item reappears (its id is read again, or its slug is listed and it is still the current row) | Clear `withdrawn_at` and `missing_runs`; never republish automatically |
 | Failed or empty listing | No state change |
-| Failed or invalid post | Skip it with a warning; its row, if any, is not changed. Add 1 to `fail_count` and set `last_checked_at` in `bot_failures` |
+| Failed or invalid post | Skip it with a warning; its row, if any, is not changed. Upsert its `bot_failures` row: add 1 to `fail_count`, set `last_checked_at`, `source_hash` (the hash of the post as read) and `last_error`. A fetch or image error is transient and records no hash, so it is retried in queue order |
+| Invalid post whose hash equals the recorded `source_hash` | Skip it after its one GET (the listing carries no hash): no image request, no row write, `fail_count` unchanged, only `last_checked_at` moves so the queue rotates. A changed hash is retried; success deletes the record |
 
 **Conditions are checked at write time.** The owner can act while a run is in progress, so ingest never decides from the row it read earlier
 whether a row may be overwritten. Each changed post is written by one upsert on `molbot_id` whose own `CASE` expressions test the stored row: it
@@ -344,7 +348,10 @@ run picks index slugs in this order, never picking one twice:
 3. New slugs, in index order (newest first), in the places left.
 4. Any places still left go to the other unpicked slugs, with or without a row, oldest queue time first.
 
-A failed slug is therefore no longer new: it waits its turn like any other, and a failing existing post moves to the back of the queue.
+A failed slug is therefore no longer new: it waits its turn like any other, and a failing existing post moves to the back of the queue. A failed
+slug whose recorded `source_hash` is unchanged is skipped after its one GET and stays inside the numbers below (no extra request); a changed
+one is retried. Every bookkeeping write is conditional on the version, `last_checked_at` or `source_hash` that the run read; a write that lost
+its race changes no row and is left for the next run.
 
 Assumed limits (Workers Free plan, the stricter case; verify at implementation): 50 subrequests and 50 D1 queries per invocation, and at most
 100 bound parameters per D1 query. The sum below stays under 50 even if object-store requests, D1 statements and R2 operations are all counted

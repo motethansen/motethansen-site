@@ -10,7 +10,6 @@
 //   NOT_AN_OBJECT          the root value is null, an array or not an object
 //   MISSING_REQUIRED_FIELD a `required` key is absent (approved_at excepted; title has its own code)
 //   MISSING_TITLE          `title` is absent or an empty string
-//   UNKNOWN_FIELD          a key the schema does not declare (additionalProperties: false) at the post, a citation or image
 //   INVALID_TYPE           wrong JSON type (string, integer, array, object; image must be null or object)
 //   INVALID_CONST          schema_version is not 1
 //   TOO_SHORT              minLength / minItems / ... violated (code points for strings)
@@ -32,13 +31,11 @@
 //   Not applied here: the 256 KiB file limit and slug-equals-index-slug (rules 3 and 5, they need the raw file / the listing).
 // RULES LOOSER THAN THE SCHEMA:
 //   a. approved_at may be absent. If present it must be a string, a valid date-time and match Z$.
-//   b. `site: "motethansen.com"` is accepted although additionalProperties is false (see below).
+//   b. Unknown fields are accepted and dropped (docs/bot-blog.md section 3, rule 2; owner decision MH-043), at the post, each
+//      citation and image. additionalProperties is not applied. `site: "motethansen.com"` is accepted the same way.
 // CONTRADICTIONS (schema/docs vs the task rules):
-//   - docs/bot-blog.md section 3 says unknown fields are "accepted and dropped". The task requires additionalProperties exactly
-//     as written, so unknown fields ARE rejected (UNKNOWN_FIELD). The docs and this validator disagree; the docs need updating.
-//   - post.v1 has no `site` property, so a literal reading rejects `site` as unknown. The task wants a wrong site invalid with its
-//     own code, so `site` is checked first: wrong value -> WRONG_SITE (no extra UNKNOWN_FIELD); "motethansen.com" -> accepted.
-//     A post with no `site` is valid.
+//   - post.v1 has no `site` property. A wrong site is invalid with its own code, so `site` is checked first:
+//     wrong value -> WRONG_SITE; "motethansen.com" -> accepted (and dropped like any unknown field). A post with no `site` is valid.
 //   - The schema has no slug minimum other than the pattern (so 1 is valid, 0 fails) and maxLength 100: no contradiction with 1-100.
 // Regex semantics: JS `$` matches only at the very end of the string. Python's `$` also matches before a trailing "\n", so a
 // Python mirror must use fullmatch / \Z, or a slug such as "a\n" passes there and fails here.
@@ -47,7 +44,6 @@ export const ERROR_CODES = Object.freeze({
   NOT_AN_OBJECT: "NOT_AN_OBJECT",
   MISSING_REQUIRED_FIELD: "MISSING_REQUIRED_FIELD",
   MISSING_TITLE: "MISSING_TITLE",
-  UNKNOWN_FIELD: "UNKNOWN_FIELD",
   INVALID_TYPE: "INVALID_TYPE",
   INVALID_CONST: "INVALID_CONST",
   TOO_SHORT: "TOO_SHORT",
@@ -71,9 +67,6 @@ const REQUIRED = [
   "schema_version", "id", "slug", "title", "summary", "excerpt", "body_markdown", "citations",
   "ai_label", "disclaimer", "author_label", "image", "word_count", "approved_at",
 ];
-const POST_KEYS = new Set(REQUIRED);
-const CITATION_KEYS = new Set(["n", "url", "title"]);
-const IMAGE_KEYS = new Set(["path", "alt"]);
 
 const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const IMAGE_PATH_RE = /^images\/[a-z0-9-]+\.png$/;
@@ -138,17 +131,11 @@ function run(obj) {
     if (typeof v !== "number" || !Number.isInteger(v)) { add(C.INVALID_TYPE, path, "Must be an integer."); return; }
     if (v < minimum) add(C.BELOW_MINIMUM, path, `Must be at least ${minimum}.`);
   };
-  const unknownKeys = (o, allowed, base, skip) => {
-    for (const k of Object.keys(o)) {
-      if (!allowed.has(k) && k !== skip) add(C.UNKNOWN_FIELD, `${base}/${esc(k)}`, `Unknown field "${k}".`);
-    }
-  };
 
-  // site: not in the schema; see the header.
+  // site: not in the schema; see the header. Other unknown fields are ignored.
   if (has(obj, "site") && obj.site !== SITE) {
     add(C.WRONG_SITE, "/site", `The post is not for ${SITE}.`);
   }
-  unknownKeys(obj, POST_KEYS, "", "site");
 
   for (const k of REQUIRED) {
     if (has(obj, k)) continue;
@@ -194,7 +181,6 @@ function run(obj) {
         const c = cs[i];
         const p = `/citations/${i}`;
         if (!isObj(c)) { add(C.INVALID_TYPE, p, "Must be an object."); continue; }
-        unknownKeys(c, CITATION_KEYS, p);
         for (const k of ["n", "url", "title"]) {
           if (!has(c, k)) add(C.MISSING_REQUIRED_FIELD, `${p}/${k}`, `Missing required field "${k}".`);
         }
@@ -219,7 +205,6 @@ function run(obj) {
     const im = obj.image;
     if (!isObj(im)) add(C.INVALID_TYPE, "/image", "Must be null or an object.");
     else {
-      unknownKeys(im, IMAGE_KEYS, "/image");
       for (const k of ["path", "alt"]) {
         if (!has(im, k)) add(C.MISSING_REQUIRED_FIELD, `/image/${k}`, `Missing required field "${k}".`);
       }

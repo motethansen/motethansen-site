@@ -15,7 +15,9 @@ import { uploadImage, importImage, serveImage } from "./media.js";
 import { addByAddress } from "./substack.js";
 import { articlePage, feedEntry, rssFeed, listPage } from "./templates.js";
 import { siteOf, ENABLED_SITES } from "./sites.js";
+import { blogRoute } from "./blog.js";
 import { timingSafeEqualStr } from "../../../shared/admin-core.js";
+import { runIngest } from "../../../src/botblog/ingest.js";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const html = (body, status = 200, extra = {}) => new Response(body, {
@@ -23,6 +25,10 @@ const html = (body, status = 200, extra = {}) => new Response(body, {
 });
 
 export default {
+  // Cron trigger (wrangler.toml [triggers]): bot-blog ingest, docs/bot-blog.md section 9.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runIngest(env, Math.floor(Date.now() / 1000)).catch(e => console.error("[botblog] ingest", e?.stack || e)));
+  },
   async fetch(request, env) {
     try {
       return await route(request, env);
@@ -48,6 +54,12 @@ export async function route(request, env, deps = {}) {
 
   const site = siteOf(request);
   if (!ENABLED_SITES.includes(site)) return new Response("Not found", { status: 404 });
+
+  // Bot blog: motethansen.com only. Any other host (vizneo.com included) falls through to the generic 404 below.
+  if (site === "motethansen" && ["motethansen.com", "www.motethansen.com"].includes(new URL(request.url).hostname)) {
+    const blog = await blogRoute(request, env, path);
+    if (blog) return blog;
+  }
 
   if (path === "/writing/index.json") {
     const list = await store.listArticles(env.DB, { status: "published", site, limit: 500 });

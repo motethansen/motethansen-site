@@ -17,7 +17,17 @@ export function makeD1() {
     };
     return api;
   };
-  return { prepare: wrap, raw: sqlite };
+  // D1 batch: all statements in one transaction; any failure rolls everything back.
+  const batch = async stmts => {
+    sqlite.exec("BEGIN");
+    try {
+      const out = [];
+      for (const s of stmts) out.push(await s.run());
+      sqlite.exec("COMMIT");
+      return out;
+    } catch (e) { sqlite.exec("ROLLBACK"); throw e; }
+  };
+  return { prepare: wrap, batch, raw: sqlite };
 }
 
 export function makeR2() {

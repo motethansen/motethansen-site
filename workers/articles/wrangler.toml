@@ -4,6 +4,10 @@ compatibility_date = "2024-09-23"
 # Reached only through service bindings from motethansen.com (and vizneo.com): no public workers.dev URL.
 workers_dev = false
 
+# Bot-blog ingest (docs/bot-blog.md section 9): every 6 hours, UTC.
+[triggers]
+crons = ["17 */6 * * *"]
+
 [[d1_databases]]
 migrations_dir = "migrations"
 binding = "DB"

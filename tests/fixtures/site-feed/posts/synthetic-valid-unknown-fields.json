@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "synthetic-unknown-fields",
+  "slug": "synthetic-unknown-fields",
+  "title": "A synthetic sample post",
+  "summary": "Synthetic test data, not a real post.",
+  "excerpt": "Synthetic excerpt for tests.",
+  "body_markdown": "Synthetic body text used only by the validator tests.\n\nSecond paragraph.",
+  "citations": [
+    {
+      "n": 1,
+      "url": "https://example.com/source",
+      "title": "Example source",
+      "note": "extra"
+    }
+  ],
+  "ai_label": "Written by an AI assistant (synthetic).",
+  "disclaimer": "Synthetic test data.",
+  "author_label": "Test bot",
+  "image": {
+    "path": "images/synthetic-unknown.png",
+    "alt": "Synthetic image",
+    "credit": "extra"
+  },
+  "word_count": 12,
+  "future_field": {
+    "a": 1
+  }
+}
