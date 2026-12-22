@@ -1,10 +1,10 @@
 // Scheduled bot-blog ingest (docs/bot-blog.md sections 5, 6 and 9). runIngest(env, now) reads the feed, writes D1 and nothing else:
-// the image hook storeImage is a stub for now. `now` is epoch seconds, the unit `articles` uses.
+// images go to R2 first (storeImage), their D1 rows are written with the post. `now` is epoch seconds, the unit `articles` uses.
 //
-// Budget (section 9): 1 index GET + at most MAX_POSTS_PER_RUN post GETs; D1: 2 reads, one write per post and at most 7 bookkeeping
-// statements. No retries inside a run: a write that loses a race is skipped and the slug stays at the front of the queue.
+// Budget (section 9): 1 index GET + at most MAX_POSTS_PER_RUN post GETs + as many image GETs and R2 puts; D1: 2 reads, one post write and
+// at most one image row write per post, and at most 6 bookkeeping statements (17 + 24 + 8 = 49). No retries inside a run: a write that loses a race is skipped and the slug stays at the front of the queue.
 // All lists are bound as ONE JSON parameter and expanded with json_each, never IN (?, ?, ...).
-import { getIndex, getPost, ENV_NAMES, MAX_POSTS_PER_RUN, MAX_OBJECT_STORE_REQUESTS } from './feed.js';
+import { getIndex, getPost, getImage, ENV_NAMES, MAX_POSTS_PER_RUN, MAX_OBJECT_STORE_REQUESTS, IMAGE_CAP_BYTES } from './feed.js';
 import { validateDraft } from './validate.js';
 import { planItem, planWithdrawals, selectBatch, isCompleteListing } from './ingest-plan.js';
 
@@ -12,15 +12,55 @@ const MAX_POST_BYTES = 256 * 1024; // section 3, rule 3
 const NEWEST = 8; // section 9, step 1
 const GUARANTEED = 2; // section 9, steps 1 and 2: slots each
 
-// Hook for task t3: store the post's image in R2 and return {outcome} (the image outcome that goes into the source hash, section 5).
-// Until then no image is stored: it returns null and no bot_images row is written.
-export async function storeImage(env, item) { // eslint-disable-line no-unused-vars
-  return null;
-}
-
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 async function sha256Hex(s) {
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+}
+
+const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const isPng = b => b.length > PNG_SIG.length && PNG_SIG.every((x, i) => b[i] === x);
+
+// Section 8 key: bot-images/<first 16 hex of sha256(molbot_id)>/<sha256 of the bytes>.png. Never starts with media/.
+export async function imageKey(molbotId, sha) {
+  return `bot-images/${(await sha256Hex(molbotId)).slice(0, 16)}/${sha}.png`;
+}
+
+// Store the post's image in R2 (section 8). item: { molbot_id, image: {path}, srcKey (key already recorded for this post or null),
+// listingComplete (must be true), feedOpts, r2 (shared { puts, cap }) }.
+// Returns null when there is nothing to do (no image, or the listing was not complete: no request, no put);
+// { outcome, key, sha256, bytes, skip_reason } for a stored or skipped image; { error } when the image request or the R2 put failed.
+// The put is made only when the key is not already the one recorded, and it is the only R2 write: nothing is ever deleted here.
+// The caller writes the D1 reference after this returns, so a failed put leaves no reference.
+export async function storeImage(env, item) {
+  if (!item || !item.image || item.listingComplete !== true || !env || !env.MEDIA) return null;
+  const got = await getImage(env, item.image.path, item.feedOpts || {});
+  if (!got.ok) {
+    if (got.error && got.error.type === 'too_large') {
+      const bytes = got.error.size;
+      console.warn(`[botblog] image of ${item.src_slug} not stored: too_large (${bytes})`);
+      return { outcome: `skipped:too_large:${bytes}`, key: null, sha256: null, bytes, skip_reason: 'too_large' };
+    }
+    return { error: `image request failed: ${(got.error && got.error.type) || 'unknown'}` };
+  }
+  const bytes = got.bytes;
+  if (bytes.length > IMAGE_CAP_BYTES) return { outcome: `skipped:too_large:${bytes.length}`, key: null, sha256: null, bytes: bytes.length, skip_reason: 'too_large' };
+  if (!isPng(bytes)) {
+    console.warn(`[botblog] image of ${item.src_slug} not stored: not_png`);
+    return { outcome: `skipped:not_png:${bytes.length}`, key: null, sha256: null, bytes: bytes.length, skip_reason: 'not_png' };
+  }
+  const sha = hex(await crypto.subtle.digest('SHA-256', bytes));
+  const key = await imageKey(item.molbot_id, sha);
+  if (key !== item.srcKey) { // nothing is written when this exact object is already recorded
+    const r2 = item.r2 || { puts: 0, cap: MAX_POSTS_PER_RUN };
+    if (r2.puts >= r2.cap) return { error: 'r2 put budget used up' };
+    r2.puts++;
+    try {
+      await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: 'image/png' } });
+    } catch (e) {
+      return { error: `r2 put failed: ${(e && e.message) || e}` };
+    }
+  }
+  return { outcome: sha, key, sha256: sha, bytes: bytes.length, skip_reason: null };
 }
 
 function configured(env) {
@@ -102,6 +142,37 @@ function upsertStatement(db, s, slug, hash, expectedVersion, now) {
   return db.prepare(sql).bind(...cols.map(c => v[c]), expectedVersion);
 }
 
+// The image row, written in the same batch as the post upsert (section 5) and only if that upsert applied (the post row then holds the new
+// hash and version expectedVersion + 1). Free post: the served key follows src_key. Otherwise the served key is left alone and only the
+// newer-flag is set. A post without an image updates an existing row and inserts none.
+const freeOf = a => `(${a}.status = 'draft' AND ${a}.owner_edited_at IS NULL AND ${a}.first_published_at IS NULL)`;
+function imageStatement(db, id, img, hash, expectedVersion, now, hasRow) {
+  const applied = `p.molbot_id = ?1 AND p.source_hash = ?2 AND p.version = ?3`;
+  const v = img
+    ? [img.path, img.key, img.bytes, img.sha256, img.skip_reason]
+    : [null, null, 0, null, null];
+  if (!img && !hasRow) return null;
+  if (!img) {
+    return db.prepare(`UPDATE bot_images SET src_key = NULL, src_sha256 = NULL, skip_reason = NULL, src_bytes = 0, updated_at = ?4,
+      key = CASE WHEN EXISTS (SELECT 1 FROM bot_posts p WHERE ${applied} AND ${freeOf('p')}) THEN NULL ELSE key END,
+      has_newer_source = CASE WHEN EXISTS (SELECT 1 FROM bot_posts p WHERE ${applied} AND ${freeOf('p')}) THEN 0 ELSE has_newer_source END,
+      status = (SELECT p.status FROM bot_posts p WHERE p.molbot_id = ?1)
+      WHERE molbot_id = ?1 AND EXISTS (SELECT 1 FROM bot_posts p WHERE ${applied})`).bind(id, hash, expectedVersion + 1, now);
+  }
+  return db.prepare(`INSERT INTO bot_images (molbot_id, src_path, src_key, src_bytes, src_sha256, key, content_type, status, has_newer_source,
+      skip_reason, created_at, updated_at)
+    SELECT ?1, ?4, ?5, ?6, ?7, CASE WHEN ${freeOf('p')} THEN ?5 ELSE NULL END, 'image/png', p.status,
+      CASE WHEN ${freeOf('p')} THEN 0 ELSE (?5 IS NOT NULL) END, ?8, ?9, ?9
+    FROM bot_posts p WHERE ${applied}
+    ON CONFLICT(molbot_id) DO UPDATE SET src_path = excluded.src_path, src_key = excluded.src_key, src_bytes = excluded.src_bytes,
+      src_sha256 = excluded.src_sha256, skip_reason = excluded.skip_reason, updated_at = excluded.updated_at,
+      status = excluded.status,
+      key = CASE WHEN EXISTS (SELECT 1 FROM bot_posts p WHERE p.molbot_id = ?1 AND ${freeOf('p')}) THEN excluded.src_key ELSE bot_images.key END,
+      has_newer_source = CASE WHEN EXISTS (SELECT 1 FROM bot_posts p WHERE p.molbot_id = ?1 AND ${freeOf('p')}) THEN 0
+        ELSE (excluded.src_key IS NOT NULL AND excluded.src_key IS NOT bot_images.key) END`)
+    .bind(id, hash, expectedVersion + 1, ...v, now);
+}
+
 async function suffixedSlug(base, id) {
   return `${base.slice(0, 93)}-${(await sha256Hex(id)).slice(0, 6)}`;
 }
@@ -126,7 +197,8 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
   // Two reads: every row without bodies (joined to its image row), and the failure records of the index slugs.
   const rows = (await db.prepare(
     `SELECT p.molbot_id, p.src_slug, p.slug, p.status, p.owner_edited_at, p.first_published_at, p.source_hash, p.version, p.withdrawn_at,
-            p.missing_runs, p.last_checked_at, i.key AS live_image
+            p.missing_runs, p.last_checked_at, i.key AS live_image, i.molbot_id AS image_row, i.src_key AS image_src_key,
+            i.skip_reason AS image_skip, i.src_bytes AS image_bytes
        FROM bot_posts p LEFT JOIN bot_images i ON i.molbot_id = p.molbot_id`).all()).results;
   const failures = (await db.prepare('SELECT src_slug, fail_count, last_checked_at FROM bot_failures WHERE src_slug IN (SELECT value FROM json_each(?1))')
     .bind(JSON.stringify(entries.map(e => e.slug))).all()).results;
@@ -137,6 +209,7 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
   const failedSlugs = []; // to record
   const readOk = []; // slugs read and valid
   const touched = []; // unchanged items
+  const r2 = { puts: 0, cap: MAX_POSTS_PER_RUN }; // one put per post at most (section 9: R2 operations)
   const stats = { picked: 0, inserted: 0, updated: 0, unchanged: 0, failed: 0, raced: 0 };
 
   const picks = pickSlugs(entries, rows, failures);
@@ -157,13 +230,20 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
       failedSlugs.push(slug); stats.failed++; continue;
     }
     const snap = snapshotOf(post);
+    const existing = byId.get(snap.id) || null;
     const item0 = { molbot_id: snap.id, src_slug: slug, has_image: !!snap.image };
-    const stored = snap.image ? await storeImage(env, item0) : null;
+    let stored = null;
+    if (snap.image) {
+      stored = await storeImage(env, { ...item0, image: snap.image, srcKey: existing ? existing.image_src_key : null, listingComplete: true, feedOpts, r2 });
+      if (stored && stored.error) { // image request or R2 put failed: no D1 reference is written, the other items go on
+        console.warn(`[botblog] post ${slug} failed: ${stored.error}`);
+        failedSlugs.push(slug); stats.failed++; continue;
+      }
+    }
     const imageOutcome = !snap.image ? 'none' : stored && stored.outcome ? stored.outcome : 'unstored';
     const hash = await sha256Hex(JSON.stringify([snap, imageOutcome]));
     const item = { ...item0, source_hash: hash };
     readOk.push(slug);
-    const existing = byId.get(snap.id) || null;
     const holder = slugOwner.get(slug) || null;
     // failedRecord is null: bot_failures has no source_hash column (section 4), so a failed slug is retried in queue order.
     const plan = planItem({ item, validation: { ok: true, errors: [] }, existing, failedRecord: null, slugHolder: holder });
@@ -178,8 +258,17 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
     if (existing && (existing.slug === slug || existing.slug === ownSlug)) ownSlug = existing.slug;
     let changes = 0;
     try {
-      const r = await upsertStatement(db, snap, ownSlug, hash, existing ? existing.version : 0, now).run();
-      changes = r.meta && r.meta.changes ? r.meta.changes : 0;
+      const expected = existing ? existing.version : 0;
+      const img = stored && stored.outcome ? { path: snap.image.path, ...stored } : null;
+      const same = existing && existing.image_row && img && existing.image_src_key === img.key && existing.image_skip === img.skip_reason &&
+        existing.image_bytes === img.bytes;
+      const stmts = [upsertStatement(db, snap, ownSlug, hash, expected, now)];
+      if (!snap.image || img) {
+        const is = same ? null : imageStatement(db, snap.id, img, hash, expected, now, !!(existing && existing.image_row));
+        if (is) stmts.push(is);
+      }
+      const rs = stmts.length > 1 ? await db.batch(stmts) : [await stmts[0].run()];
+      changes = rs[0].meta && rs[0].meta.changes ? rs[0].meta.changes : 0;
     } catch (e) { // for example the owner took the slug meanwhile: nothing was written, counts as a failed post
       console.warn(`[botblog] post ${slug} write failed: ${e && e.message}`);
       failedSlugs.push(slug); stats.failed++; readOk.pop(); continue;
