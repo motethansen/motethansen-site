@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "synthetic-1",
+  "slug": "synthetic-sample-post",
+  "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "summary": "Synthetic test data, not a real post.",
+  "excerpt": "Synthetic excerpt for tests.",
+  "body_markdown": "Synthetic body text used only by the validator tests.\n\nSecond paragraph.",
+  "citations": [
+    {
+      "n": 1,
+      "url": "https://example.com/source",
+      "title": "Example source"
+    }
+  ],
+  "ai_label": "Written by an AI assistant (synthetic).",
+  "disclaimer": "Synthetic test data.",
+  "author_label": "Test bot",
+  "image": null,
+  "word_count": 12
+}
