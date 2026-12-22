@@ -40,3 +40,15 @@ web pages.
 
 From the image, the `eXIf`, `iTXt` (XMP), `gAMA` and `cHRM` chunks were removed. The compressed pixel data is unchanged, and the image is still
 a 1200x630 PNG. The post JSON holds no hash or size of the image, so nothing else needed updating.
+
+## Synthetic fixtures
+
+The `posts/synthetic-*.json` files are **synthetic, not from molbot**. They were written for the validator tests and hold no real names, secrets or private details.
+
+| File | Expected |
+|---|---|
+| `synthetic-valid-draft.json` | valid (draft, no `approved_at`) |
+| `synthetic-valid-approved.json` | valid (with `approved_at`) |
+| `synthetic-invalid-missing-title.json` | invalid (no `title`) |
+| `synthetic-invalid-title-not-string.json` | invalid (`title` is a number) |
+| `synthetic-invalid-oversize-title.json` | invalid (`title` has 201 characters, limit 200) |

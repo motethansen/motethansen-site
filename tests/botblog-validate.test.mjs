@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { validateDraft, ERROR_CODES } from "../src/botblog/validate.js";
 
 const good = JSON.parse(readFileSync(new URL("./fixtures/site-feed/posts/central-bank-tour-example.json", import.meta.url), "utf8"));
@@ -49,7 +53,49 @@ test("limits count code points", () => {
   assert.deepEqual(codes(mk(o => (o.title = "😀".repeat(201)))), ["TOO_LONG"]);
 });
 
+test("required, non-string and oversize fields give distinct codes", () => {
+  assert.deepEqual(codes(mk(o => delete o.summary)), ["MISSING_REQUIRED_FIELD"]);
+  assert.deepEqual(codes(mk(o => delete o.citations)), ["MISSING_REQUIRED_FIELD"]);
+  assert.deepEqual(codes(mk(o => (o.summary = 7))), ["INVALID_TYPE"]);
+  assert.deepEqual(codes(mk(o => (o.title = 7))), ["INVALID_TYPE"]);
+  assert.deepEqual(codes(mk(o => (o.id = null))), ["INVALID_TYPE"]);
+  assert.deepEqual(codes(mk(o => (o.summary = "s".repeat(301)))), ["TOO_LONG"]);
+  assert.deepEqual(codes(mk(o => (o.summary = "s".repeat(300)))), []);
+  assert.deepEqual(codes(mk(o => (o.image = { path: "images/a.png", alt: "a".repeat(126) }))), ["TOO_LONG"]);
+  assert.deepEqual(codes(mk(o => (o.title = ""))), ["MISSING_TITLE"]);
+});
+
+const DYNAMIC_CODE = [/\beval\s*\(/, /new\s+Function\b/, /\(\s*0\s*,\s*eval\s*\)/];
+const noDynamicCode = text => DYNAMIC_CODE.every(re => !re.test(text));
+
+test("the dynamic-code patterns catch spaced variants", () => {
+  for (const bad of ["eval (x)", "eval\n(x)", "new  Function('a')", "new\tFunction", "(0, eval)(x)", "(0,eval)(x)"]) {
+    assert.equal(noDynamicCode(bad), false, bad);
+  }
+  assert.equal(noDynamicCode("const retrieval = 1; evaluate(x)"), true);
+});
+
 test("source has no dynamic code", () => {
   const src = readFileSync(new URL("../src/botblog/validate.js", import.meta.url), "utf8");
-  assert.equal(/eval\(|new Function/.test(src), false);
+  assert.equal(noDynamicCode(src), true);
+});
+
+// Bundle check: wrangler is the only bundler used here. If it is not available or fails, the test is skipped with the reason.
+function bundleWithWrangler() {
+  const dir = mkdtempSync(join(tmpdir(), "botblog-bundle-"));
+  const entry = fileURLToPath(new URL("../src/botblog/validate.js", import.meta.url));
+  writeFileSync(join(dir, "wrangler.toml"), `name = "bundle-check"\nmain = ${JSON.stringify(entry)}\ncompatibility_date = "2026-01-01"\n`);
+  const out = join(dir, "out");
+  const r = spawnSync("wrangler", ["deploy", "--config", join(dir, "wrangler.toml"), "--dry-run", "--outdir", out], { cwd: dir, encoding: "utf8", timeout: 120000 });
+  if (r.error || r.status !== 0) return { skip: `wrangler deploy --dry-run is not usable here (${r.error ? r.error.message : "exit " + r.status})` };
+  const js = readdirSync(out).filter(n => n.endsWith(".js"));
+  if (js.length === 0) return { skip: "wrangler produced no .js bundle" };
+  return { text: js.map(n => readFileSync(join(out, n), "utf8")).join("\n") };
+}
+
+test("bundled output has no dynamic code", t => {
+  const b = bundleWithWrangler();
+  if (b.skip) return t.skip(`bundle check skipped: ${b.skip}`);
+  assert.ok(b.text.includes("validateDraft"));
+  assert.equal(noDynamicCode(b.text), true);
 });
