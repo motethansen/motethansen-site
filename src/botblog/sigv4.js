@@ -15,7 +15,7 @@ async function hmac(key, data) {
 
 export const rfc3986 = (s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 
-export async function signGet({ url, region, accessKeyId, secretAccessKey, now = new Date(), service = 's3' }) {
+export async function signGet({ url, region, accessKeyId, secretAccessKey, now = new Date(), service = 's3', extraHeaders = {} }) {
   const u = new URL(url);
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
   const day = amzDate.slice(0, 8);
@@ -25,7 +25,7 @@ export async function signGet({ url, region, accessKeyId, secretAccessKey, now =
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
     .map(([k, v]) => `${k}=${v}`)
     .join('&');
-  const headers = { host: u.host, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate };
+  const headers = { ...Object.fromEntries(Object.entries(extraHeaders).map(([k, v]) => [k.toLowerCase(), String(v).trim()])), host: u.host, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate };
   const names = Object.keys(headers).sort();
   const canonical = [
     'GET',
@@ -43,6 +43,7 @@ export async function signGet({ url, region, accessKeyId, secretAccessKey, now =
   k = await hmac(k, 'aws4_request');
   const signature = hex(await hmac(k, toSign));
   return {
+    ...extraHeaders,
     'x-amz-content-sha256': payloadHash,
     'x-amz-date': amzDate,
     authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${names.join(';')}, Signature=${signature}`,
