@@ -104,12 +104,12 @@ function runWranglerApply({ configPath, persistDir, cwd = WORKER_DIR }) {
     "--local",
     "--persist-to",
     persistDir,
-    "--force",
   ];
   if (configPath) args.push("--config", configPath);
   const env = {
     ...process.env,
     WRANGLER_SEND_METRICS: "false",
+    CI: "1", // non-interactive: wrangler skips its confirmation prompt (it has no --force flag)
     CLOUDFLARE_API_TOKEN: "",
   };
   return execFileSync("wrangler", args, {
