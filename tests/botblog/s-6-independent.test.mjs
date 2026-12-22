@@ -43,7 +43,9 @@ test('S6-2 first run: drafts only, images under bot-images/, nothing public', as
   assert.deepEqual(q(env, 'SELECT status FROM bot_posts').map(r => r.status), ['draft', 'draft']);
   const keys = [...env.MEDIA.m.keys()];
   assert.equal(keys.length, 1); assert.ok(keys[0].startsWith('bot-images/'));
-  for (const p of ['/blog', '/blog/a', '/blog/b', `/${keys[0]}`, `/media/${keys[0]}`, `/blog/_img/${keys[0]}`]) assert.notEqual((await get(env, p)).status, 200, p);
+  const list = await get(env, '/blog'); // the list is served and empty: no draft appears
+  assert.equal(list.status, 200); const text = await list.text(); assert.ok(!text.includes('/blog/a') && !text.includes('/blog/b'));
+  for (const p of ['/blog/a', '/blog/b', `/${keys[0]}`, `/media/${keys[0]}`, `/blog/_img/${keys[0]}`, '/blog/_img/' + keys[0].slice('bot-images/'.length)]) assert.equal((await get(env, p)).status, 404, p);
 });
 
 test('S6-3 failing item: next run passes over it and the queue gets past the cap; fixed source is retried', async () => {
@@ -112,8 +114,14 @@ for (const kind of ['edited draft', 'published']) {
     const row = q(env, 'SELECT * FROM bot_images')[0];
     assert.equal(row.src_key, keys[0]); assert.equal(row.key, null);
     const res = await get(env, '/blog/a');
-    if (res.status === 200) assert.ok(!(await res.text()).includes(keys[0]));
-    assert.notEqual((await get(env, `/${keys[0]}`)).status, 200);
+    if (kind === 'edited draft') assert.equal(res.status, 404); // a draft is not public
+    else { // published: the page is served and shows no image for the snapshot-only one
+      assert.equal(res.status, 200);
+      const text = await res.text();
+      assert.doesNotMatch(text, /<img\b/); assert.ok(!text.includes(keys[0].split('/').pop()));
+    }
+    assert.equal((await get(env, '/blog/_img/' + keys[0].slice('bot-images/'.length))).status, 404);
+    assert.equal((await get(env, `/${keys[0]}`)).status, 404);
   });
 }
 
@@ -138,6 +146,7 @@ test('S6-9 withdrawn published post is unpublished, keeps owner edits, 404 at /b
   const env = mkEnv(); const posts = { a: base('a', 'id-a'), b: base('b', 'id-b'), c: base('c', 'id-c'), d: base('d', 'id-d'), e: base('e', 'id-e') };
   await run(env, 100, mkFeed({ posts }));
   env.DB.raw.exec(`UPDATE bot_posts SET title='Owner edit', owner_edited_at=5, status='published', first_published_at=5, published_at=5, version=version+1 WHERE src_slug='a'`);
+  assert.equal((await get(env, `/blog/${q(env, "SELECT slug FROM bot_posts WHERE src_slug='a'")[0].slug}`)).status, 200); // live first
   delete posts.a;
   for (let n = 2; n <= 8; n++) await run(env, n * 100, mkFeed({ posts }));
   const r = q(env, "SELECT * FROM bot_posts WHERE src_slug='a'")[0];

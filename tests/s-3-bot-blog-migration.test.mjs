@@ -150,3 +150,50 @@ test("S-3: images are R2 keys in text columns; no column is declared for bytes",
   }
   image({ key: "bot-images/abc/def.png", src_key: "bot-images/abc/def.png" });
 });
+
+// MH-038 S-6: 0005 adds nullable source_hash and last_error to bot_failures; D1 applies a migration file once, so "twice" means the second pass
+// finds every file already recorded and runs nothing.
+function applyAll(db) {
+  db.exec("CREATE TABLE IF NOT EXISTS d1_migrations (name TEXT PRIMARY KEY)");
+  const done = new Set(db.prepare("SELECT name FROM d1_migrations").all().map(r => r.name));
+  const ran = [];
+  for (const f of readdirSync(DIR).filter(f => f.endsWith(".sql")).sort()) {
+    if (done.has(f)) continue;
+    db.exec(read(f));
+    db.prepare("INSERT INTO d1_migrations (name) VALUES (?)").run(f);
+    ran.push(f);
+  }
+  return ran;
+}
+
+test("S-6: 0005 is the latest migration; it adds two nullable columns to bot_failures and drops nothing", () => {
+  const files = readdirSync(DIR).filter(f => f.endsWith(".sql")).sort();
+  assert.equal(files[files.length - 1], "0005_bot_failures_reason.sql");
+  const db = new DatabaseSync(":memory:");
+  const ran = applyAll(db);
+  assert.deepEqual(ran, files);
+  const cols = Object.fromEntries(db.prepare("PRAGMA table_info(bot_failures)").all().map(c => [c.name, c]));
+  for (const n of ["source_hash", "last_error"]) {
+    assert.equal(cols[n].type, "TEXT");
+    assert.equal(cols[n].notnull, 0);
+  }
+  assert.deepEqual(Object.keys(cols), ["src_slug", "fail_count", "last_checked_at", "source_hash", "last_error"]);
+  assert.doesNotMatch(read("0005_bot_failures_reason.sql").replace(/--.*$/gm, ""), /\bDROP\b/i);
+});
+
+test("S-6: applying all migrations a second time is a no-op", () => {
+  const db = new DatabaseSync(":memory:");
+  applyAll(db);
+  const once = schema(db);
+  assert.deepEqual(applyAll(db), []);
+  assert.deepEqual(schema(db), once);
+});
+
+test("S-6: 0005 keeps existing failure rows (NULL hash and reason)", () => {
+  const db = new DatabaseSync(":memory:");
+  for (const f of readdirSync(DIR).filter(f => f.endsWith(".sql") && f < "0005").sort()) db.exec(read(f));
+  db.prepare("INSERT INTO bot_failures (src_slug, fail_count, last_checked_at) VALUES ('old', 2, 5)").run();
+  db.exec(read("0005_bot_failures_reason.sql"));
+  assert.deepEqual({ ...db.prepare("SELECT * FROM bot_failures").get() },
+    { src_slug: "old", fail_count: 2, last_checked_at: 5, source_hash: null, last_error: null });
+});

@@ -123,7 +123,7 @@ test('invalid post: failure record, existing row untouched, success clears the r
   assert.equal(r.failed, 1);
   assert.equal(q(env, 'SELECT * FROM bot_posts').length, 0);
   await runIngest(env, NOW + 1, { fetch: feed({ entries: ent('a-one'), posts: { 'a-one': bad } }) });
-  assert.equal(q(env, 'SELECT fail_count FROM bot_failures')[0].fail_count, 2);
+  assert.equal(q(env, 'SELECT fail_count FROM bot_failures')[0].fail_count, 1); // unchanged source: skipped, not a new failed attempt
   await runIngest(env, NOW + 2, { fetch: feed({ entries: ent('a-one'), posts: { 'a-one': post('a-one') } }) });
   assert.equal(q(env, 'SELECT * FROM bot_failures').length, 0);
   assert.equal(q(env, 'SELECT * FROM bot_posts').length, 1);

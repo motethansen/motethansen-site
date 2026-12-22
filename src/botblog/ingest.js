@@ -6,11 +6,18 @@
 // All lists are bound as ONE JSON parameter and expanded with json_each, never IN (?, ?, ...).
 import { getIndex, getPost, getImage, ENV_NAMES, MAX_POSTS_PER_RUN, MAX_OBJECT_STORE_REQUESTS, IMAGE_CAP_BYTES } from './feed.js';
 import { validateDraft } from './validate.js';
-import { planItem, planWithdrawals, selectBatch, isCompleteListing } from './ingest-plan.js';
+import { planItem, planWithdrawals, selectBatch, isCompleteListing, RESERVED_SLUGS } from './ingest-plan.js';
 
 const MAX_POST_BYTES = 256 * 1024; // section 3, rule 3
 const NEWEST = 8; // section 9, step 1
 const GUARANTEED = 2; // section 9, steps 1 and 2: slots each
+const MAX_ERROR_CHARS = 500; // section 4: bot_failures.last_error
+
+// Validator error codes and their short fixed messages only, never the post (section 4). errors: [{ code, message }] or code strings.
+export function errorText(errors) {
+  const one = e => typeof e === 'string' ? e : `${e.code}${e.message ? ': ' + String(e.message).slice(0, 80) : ''}`;
+  return errors.map(one).join('; ').slice(0, MAX_ERROR_CHARS);
+}
 
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 async function sha256Hex(s) {
@@ -106,8 +113,10 @@ export function pickSlugs(entries, rows, failures, cap = MAX_POSTS_PER_RUN) {
   take(oldest(held.filter(s => !taken.has(s)), GUARANTEED));
   take(slugs.filter(s => !hasRow(s) && !fail.has(s) && !taken.has(s))); // new: neither a row nor a failure record
   take(oldest(slugs.filter(s => !taken.has(s)), cap));
-  // selectBatch enforces the cap on the queue (hashes are unknown before the read, so nothing is skipped here).
-  return selectBatch(picked.map(src_slug => ({ src_slug })), {}, {}, cap).map(i => i.src_slug);
+  // selectBatch enforces the cap on the queue. The listing carries no hash, so no item has a source_hash yet and nothing is skipped here;
+  // the failure records are passed for real and a failed slug is skipped after its one GET, once the hash is known (runIngest).
+  const failedByKey = Object.fromEntries(failures.map(f => [f.src_slug, f]));
+  return selectBatch(picked.map(src_slug => ({ src_slug })), {}, failedByKey, cap).map(i => i.src_slug);
 }
 
 const FREE = `(bot_posts.status = 'draft' AND bot_posts.owner_edited_at IS NULL AND bot_posts.first_published_at IS NULL)`;
@@ -200,13 +209,21 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
             p.missing_runs, p.last_checked_at, i.key AS live_image, i.molbot_id AS image_row, i.src_key AS image_src_key,
             i.skip_reason AS image_skip, i.src_bytes AS image_bytes
        FROM bot_posts p LEFT JOIN bot_images i ON i.molbot_id = p.molbot_id`).all()).results;
-  const failures = (await db.prepare('SELECT src_slug, fail_count, last_checked_at FROM bot_failures WHERE src_slug IN (SELECT value FROM json_each(?1))')
+  const failures = (await db.prepare('SELECT src_slug, fail_count, last_checked_at, source_hash FROM bot_failures WHERE src_slug IN (SELECT value FROM json_each(?1))')
     .bind(JSON.stringify(entries.map(e => e.slug))).all()).results;
   const byId = new Map(rows.map(r => [r.molbot_id, r]));
   const slugOwner = new Map(rows.map(r => [r.slug, r.molbot_id]));
   const failed = new Set(failures.map(f => f.src_slug));
+  const failedBy = new Map(failures.map(f => [f.src_slug, f]));
 
-  const failedSlugs = []; // to record
+  // Failure bookkeeping, one entry per slug: s slug, h source hash (null: transient, always retried), e error text, inc 1 for a new
+  // failed attempt and 0 for a skipped unchanged failure (only last_checked_at moves, so the queue rotates), p the last_checked_at read.
+  const failedSlugs = [];
+  const fail = (slug, hash, errors, skipped = false) => {
+    const prev = failedBy.get(slug);
+    failedSlugs.push({ s: slug, h: hash, e: errors ? errorText(errors) : null, inc: skipped ? 0 : 1, p: prev ? prev.last_checked_at : null });
+    if (!skipped) stats.failed++;
+  };
   const readOk = []; // slugs read and valid
   const touched = []; // unchanged items
   const r2 = { puts: 0, cap: MAX_POSTS_PER_RUN }; // one put per post at most (section 9: R2 operations)
@@ -218,26 +235,36 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
     const got = await getPost(env, slug, feedOpts);
     if (!got.ok) {
       console.warn(`[botblog] post ${slug} not read: ${got.error && got.error.type}`);
-      failedSlugs.push(slug); stats.failed++; continue;
+      fail(slug, null, [`READ_${String((got.error && got.error.type) || 'failed').toUpperCase()}`]); continue; // transient: no hash, retried
     }
     const post = got.post;
     const v = validateDraft(post);
-    const errors = v.ok ? [] : v.errors.map(e => e.code);
-    if (v.ok && post.slug !== slug) errors.push('SLUG_MISMATCH'); // section 3, rule 5
-    if (v.ok && new TextEncoder().encode(JSON.stringify(post)).length > MAX_POST_BYTES) errors.push('OVERSIZE_FILE'); // rule 3 (re-encoded size)
-    if (errors.length) {
-      console.warn(`[botblog] post ${slug} invalid: ${errors.join(',')}`);
-      failedSlugs.push(slug); stats.failed++; continue;
+    const errs = v.ok ? [] : v.errors.map(e => ({ code: e.code, message: e.message }));
+    if (v.ok && post.slug !== slug) errs.push({ code: 'SLUG_MISMATCH' }); // section 3, rule 5
+    if (v.ok && new TextEncoder().encode(JSON.stringify(post)).length > MAX_POST_BYTES) errs.push({ code: 'OVERSIZE_FILE' }); // rule 3 (re-encoded size)
+    const existing = v.ok && typeof post.id === 'string' ? byId.get(post.id) || null : null;
+    if (v.ok && !existing && RESERVED_SLUGS.includes(slug)) errs.push({ code: 'slug_reserved' });
+    // Failure gate (section 5): the hash of the source content as read decides whether this failure is new. Unchanged: skip without any
+    // further request or write. Changed or never recorded: record it again.
+    const failedRecord = failedBy.get(slug) || null;
+    if (errs.length) {
+      const gate = planItem({ item: { molbot_id: v.ok ? post.id : slug, src_slug: slug, source_hash: await sha256Hex(JSON.stringify(post)) },
+        validation: { ok: false, errors: errs }, existing: null, failedRecord, slugHolder: null });
+      if (gate.action === 'skip') {
+        console.warn(`[botblog] post ${slug} still invalid, unchanged since its last failure; skipped`);
+        fail(slug, failedRecord.source_hash, null, true); continue;
+      }
+      console.warn(`[botblog] post ${slug} invalid: ${errs.map(e => e.code).join(',')}`);
+      fail(slug, gate.source_hash, errs); continue;
     }
     const snap = snapshotOf(post);
-    const existing = byId.get(snap.id) || null;
     const item0 = { molbot_id: snap.id, src_slug: slug, has_image: !!snap.image };
     let stored = null;
     if (snap.image) {
       stored = await storeImage(env, { ...item0, image: snap.image, srcKey: existing ? existing.image_src_key : null, listingComplete: true, feedOpts, r2 });
       if (stored && stored.error) { // image request or R2 put failed: no D1 reference is written, the other items go on
         console.warn(`[botblog] post ${slug} failed: ${stored.error}`);
-        failedSlugs.push(slug); stats.failed++; continue;
+        fail(slug, null, ['IMAGE_FAILED']); continue; // transient: no hash, retried
       }
     }
     const imageOutcome = !snap.image ? 'none' : stored && stored.outcome ? stored.outcome : 'unstored';
@@ -245,12 +272,11 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
     const item = { ...item0, source_hash: hash };
     readOk.push(slug);
     const holder = slugOwner.get(slug) || null;
-    // failedRecord is null: bot_failures has no source_hash column (section 4), so a failed slug is retried in queue order.
-    const plan = planItem({ item, validation: { ok: true, errors: [] }, existing, failedRecord: null, slugHolder: holder });
+    const plan = planItem({ item, validation: { ok: true, errors: [] }, existing, failedRecord, slugHolder: holder });
     if (plan.action === 'skip') { touched.push(snap.id); stats.unchanged++; continue; }
     if (plan.action === 'record_failure') {
       console.warn(`[botblog] post ${slug} refused: ${plan.errors.join(',')}`);
-      failedSlugs.push(slug); stats.failed++; readOk.pop(); continue;
+      fail(slug, plan.source_hash, plan.errors); readOk.pop(); continue;
     }
     // insert_draft, refresh_draft, snapshot_only: one upsert. The slug column only matters for a new or free row.
     let ownSlug = slug;
@@ -271,12 +297,12 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
       changes = rs[0].meta && rs[0].meta.changes ? rs[0].meta.changes : 0;
     } catch (e) { // for example the owner took the slug meanwhile: nothing was written, counts as a failed post
       console.warn(`[botblog] post ${slug} write failed: ${e && e.message}`);
-      failedSlugs.push(slug); stats.failed++; readOk.pop(); continue;
+      fail(slug, null, ['WRITE_FAILED']); readOk.pop(); continue; // transient: no hash, retried
     }
     if (changes === 0) { stats.raced++; continue; } // owner or another run got there first: never overwrite, retry next run
     if (existing) {
       stats.updated++;
-      Object.assign(existing, { last_checked_at: now, missing_runs: 0, withdrawn_at: null, source_hash: hash });
+      Object.assign(existing, { last_checked_at: now, missing_runs: 0, withdrawn_at: null, source_hash: hash, version: existing.version + 1 });
     } else {
       stats.inserted++;
       const row = { molbot_id: snap.id, src_slug: slug, slug: ownSlug, status: 'draft', owner_edited_at: null, first_published_at: null,
@@ -287,17 +313,36 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
 
   // Bookkeeping, one batch: failures, unchanged items, then withdrawal (section 6) from the rows as they stand after this run's reads.
   const batch = [];
+  // Every write below is conditional on what this run read (version, last_checked_at, source_hash); a lost race changes 0 rows and is skipped.
+  const expect = []; // [statement index in batch, rows expected to change]
+  const add = (st, n) => { expect.push(n); batch.push(st); };
   if (failedSlugs.length) {
-    batch.push(db.prepare(`INSERT INTO bot_failures (src_slug, fail_count, last_checked_at) SELECT value, 1, ?2 FROM json_each(?1) WHERE true
-      ON CONFLICT(src_slug) DO UPDATE SET fail_count = bot_failures.fail_count + 1, last_checked_at = excluded.last_checked_at`)
-      .bind(JSON.stringify(failedSlugs), now));
+    // new record: fail_count 1. Existing record: only if it still has the last_checked_at that was read; an unchanged skip (inc 0) keeps
+    // fail_count, source_hash and last_error and only moves last_checked_at.
+    add(db.prepare(`INSERT INTO bot_failures (src_slug, fail_count, last_checked_at, source_hash, last_error)
+      SELECT json_extract(value, '$.s'), 1, ?2, json_extract(value, '$.h'), json_extract(value, '$.e') FROM json_each(?1) WHERE true
+      ON CONFLICT(src_slug) DO UPDATE SET fail_count = bot_failures.fail_count + (SELECT json_extract(j.value, '$.inc') FROM json_each(?1) j
+          WHERE json_extract(j.value, '$.s') = bot_failures.src_slug),
+        last_checked_at = excluded.last_checked_at,
+        source_hash = CASE WHEN excluded.last_error IS NULL THEN bot_failures.source_hash ELSE excluded.source_hash END,
+        last_error = COALESCE(excluded.last_error, bot_failures.last_error)
+      WHERE EXISTS (SELECT 1 FROM json_each(?1) j WHERE json_extract(j.value, '$.s') = bot_failures.src_slug
+        AND json_extract(j.value, '$.p') = bot_failures.last_checked_at)`)
+      .bind(JSON.stringify(failedSlugs), now), failedSlugs.length);
   }
   const cleared = readOk.filter(s => failed.has(s));
-  if (cleared.length) batch.push(db.prepare('DELETE FROM bot_failures WHERE src_slug IN (SELECT value FROM json_each(?1))').bind(JSON.stringify(cleared)));
+  if (cleared.length) {
+    add(db.prepare(`DELETE FROM bot_failures WHERE EXISTS (SELECT 1 FROM json_each(?1) j WHERE json_extract(j.value, '$.s') = bot_failures.src_slug
+      AND json_extract(j.value, '$.p') = bot_failures.last_checked_at)`)
+      .bind(JSON.stringify(cleared.map(s => ({ s, p: failedBy.get(s).last_checked_at })))), cleared.length);
+  }
   if (touched.length) {
-    batch.push(db.prepare(`UPDATE bot_posts SET last_checked_at = ?2, missing_runs = 0, version = version + (withdrawn_at IS NOT NULL),
+    // Unchanged items: only if the row still has the version and source_hash that were read (an owner save bumps the version).
+    const payload = JSON.stringify(touched.map(id => { const r = byId.get(id); return { id, v: r.version, h: r.source_hash }; }));
+    add(db.prepare(`UPDATE bot_posts SET last_checked_at = ?2, missing_runs = 0, version = version + (withdrawn_at IS NOT NULL),
       withdrawn_at = NULL, updated_at = CASE WHEN withdrawn_at IS NOT NULL THEN ?2 ELSE updated_at END
-      WHERE molbot_id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(touched), now));
+      WHERE EXISTS (SELECT 1 FROM json_each(?1) j WHERE json_extract(j.value, '$.id') = bot_posts.molbot_id
+        AND json_extract(j.value, '$.v') = bot_posts.version AND json_extract(j.value, '$.h') = bot_posts.source_hash)`).bind(payload, now), touched.length);
     for (const id of touched) { const r = byId.get(id); if (r) Object.assign(r, { last_checked_at: now, missing_runs: 0, withdrawn_at: null }); }
   }
   const acts = planWithdrawals({ rows, listing });
@@ -306,22 +351,30 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
   if (withdraw.length) {
     const payload = JSON.stringify(withdraw.map(a => ({ id: a.molbot_id, v: byId.get(a.molbot_id).version })));
     // Conditional on the version read: a post the owner touched meanwhile is left for the next run.
-    batch.push(db.prepare(`UPDATE bot_posts SET status = CASE WHEN status = 'published' THEN 'unpublished' ELSE status END,
+    add(db.prepare(`UPDATE bot_posts SET status = CASE WHEN status = 'published' THEN 'unpublished' ELSE status END,
       withdrawn_at = ?2, missing_runs = 3, version = version + 1, updated_at = ?2
       WHERE withdrawn_at IS NULL AND EXISTS (SELECT 1 FROM json_each(?1) j WHERE json_extract(j.value, '$.id') = bot_posts.molbot_id
-        AND json_extract(j.value, '$.v') = bot_posts.version)`).bind(payload, now));
-    batch.push(db.prepare(`UPDATE bot_images SET status = 'unpublished', updated_at = ?2 WHERE status = 'published'
+        AND json_extract(j.value, '$.v') = bot_posts.version)`).bind(payload, now), withdraw.length);
+    add(db.prepare(`UPDATE bot_images SET status = 'unpublished', updated_at = ?2 WHERE status = 'published'
       AND molbot_id IN (SELECT molbot_id FROM bot_posts WHERE status = 'unpublished' AND withdrawn_at = ?2
-        AND molbot_id IN (SELECT json_extract(value, '$.id') FROM json_each(?1)))`).bind(payload, now));
+        AND molbot_id IN (SELECT json_extract(value, '$.id') FROM json_each(?1)))`).bind(payload, now), null);
   }
   if (counts.length) {
-    const payload = JSON.stringify(counts.map(a => ({ id: a.molbot_id, n: a.action === 'reset_missing' ? 0 : a.missing_runs })));
-    batch.push(db.prepare(`UPDATE bot_posts SET missing_runs = (SELECT json_extract(j.value, '$.n') FROM json_each(?1) j
+    // Conditional on the version and last_checked_at read: an owner save or another run in between wins and the count is left for the next run.
+    const payload = JSON.stringify(counts.map(a => { const r = byId.get(a.molbot_id); return { id: a.molbot_id, n: a.action === 'reset_missing' ? 0 : a.missing_runs, v: r.version, c: r.last_checked_at }; }));
+    add(db.prepare(`UPDATE bot_posts SET missing_runs = (SELECT json_extract(j.value, '$.n') FROM json_each(?1) j
       WHERE json_extract(j.value, '$.id') = bot_posts.molbot_id)
-      WHERE molbot_id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`).bind(payload));
+      WHERE EXISTS (SELECT 1 FROM json_each(?1) j WHERE json_extract(j.value, '$.id') = bot_posts.molbot_id
+        AND json_extract(j.value, '$.v') = bot_posts.version AND json_extract(j.value, '$.c') = bot_posts.last_checked_at)`).bind(payload), counts.length);
   }
   if (acts.some(a => a.capped)) console.log('[botblog] withdrawal over the share cap: nothing unpublished, left to the owner');
-  if (batch.length) await db.batch(batch);
+  if (batch.length) {
+    const rs = await db.batch(batch);
+    rs.forEach((r, i) => { // meta.changes below what was expected: a write lost its race and was skipped, nothing was overwritten
+      const n = r && r.meta && typeof r.meta.changes === 'number' ? r.meta.changes : null;
+      if (expect[i] != null && n != null && n < expect[i]) { stats.raced += expect[i] - n; console.warn(`[botblog] bookkeeping: ${expect[i] - n} write(s) lost a race and were skipped`); }
+    });
+  }
   stats.withdrawn = withdraw.length;
   console.log(`[botblog] ingest done: ${JSON.stringify(stats)}`);
   return stats;

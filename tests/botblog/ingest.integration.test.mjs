@@ -1,6 +1,6 @@
 // Integration tests for runIngest over the S-5 fixture feed (tests/fixtures/site-feed), with node:sqlite as D1 and an in-memory R2.
-// docs/bot-blog.md and migration 0004 win over the brief: bot_failures holds only src_slug, fail_count and last_checked_at, so validator
-// errors are checked in the warning log and "retried when the source changes" means "retried in queue order, cleared once it reads valid".
+// docs/bot-blog.md and migrations 0004 and 0005 win over the brief: bot_failures holds src_slug, fail_count, last_checked_at, source_hash and
+// last_error, so a post that fails validation is recorded with its reason and retried only when its content changes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -77,8 +77,13 @@ test('1. first run inserts every valid sample as a draft, stores images under bo
   assert.ok(puts.every(k => k.startsWith('bot-images/') && env.MEDIA.m.has(k)));
   assert.equal(env.MEDIA.m.size, 2);
   // nothing is visible: no /blog page, no image through the media route, no article row
-  for (const p of ['/blog', '/blog/', `/blog/${CENTRAL}`, `/blog/_img/${imgRows[0].key}`, `/${imgRows[0].key}`, `/media/${imgRows[0].key}`, `/writing/${CENTRAL}`]) {
-    assert.notEqual((await get(env, p)).status, 200, p);
+  const list = await get(env, '/blog'); // the list is served and empty: no draft appears
+  assert.equal(list.status, 200);
+  const text = await list.text();
+  for (const s of Object.keys(posts)) assert.ok(!text.includes(`/blog/${s}`), s);
+  for (const p of [`/blog/${CENTRAL}`, `/blog/_img/${imgRows[0].key}`, '/blog/_img/' + imgRows[0].key.slice('bot-images/'.length), `/${imgRows[0].key}`,
+    `/media/${imgRows[0].key}`, `/writing/${CENTRAL}`]) {
+    assert.equal((await get(env, p)).status, 404, p);
   }
   assert.equal(q(env, "SELECT COUNT(*) AS n FROM bot_posts WHERE status <> 'draft'")[0].n, 0);
   assert.equal(q(env, 'SELECT COUNT(*) AS n FROM articles')[0].n, 0);
@@ -110,8 +115,11 @@ test('2b. a failing item is retried and cleared once its source is fixed; unchan
   await run(env, 1000, { fetch: f });
   assert.deepEqual(q(env, 'SELECT src_slug, fail_count FROM bot_failures').map(r => [r.src_slug, r.fail_count]), [['bad-one', 1]]);
   assert.equal(q(env, 'SELECT COUNT(*) AS n FROM bot_posts WHERE src_slug = ?1', 'bad-one')[0].n, 0);
-  await run(env, 2000, { fetch: f }); // same source: still failing, count goes up, still no post
-  assert.deepEqual(q(env, 'SELECT fail_count FROM bot_failures').map(r => r.fail_count), [2]);
+  const rec = q(env, 'SELECT * FROM bot_failures')[0];
+  assert.match(rec.source_hash, /^[0-9a-f]{64}$/); assert.match(rec.last_error, /^MISSING_TITLE/);
+  await run(env, 2000, { fetch: f }); // same source: skipped, no new failed attempt, only last_checked_at moves, still no post
+  assert.deepEqual(q(env, 'SELECT fail_count, last_checked_at, source_hash, last_error FROM bot_failures').map(r => ({ ...r })),
+    [{ fail_count: 1, last_checked_at: 2000, source_hash: rec.source_hash, last_error: rec.last_error }]);
   assert.equal(q(env, 'SELECT COUNT(*) AS n FROM bot_posts WHERE src_slug = ?1', 'bad-one')[0].n, 0);
   posts['bad-one'] = sample('bad-one', 'bad-id-1'); // source changed (hash changes) and now valid
   await run(env, 3000, { fetch: feed({ posts }) });

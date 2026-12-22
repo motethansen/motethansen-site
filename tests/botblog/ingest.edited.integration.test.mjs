@@ -1,6 +1,6 @@
 // Edited, published and withdrawn posts through runIngest (docs/bot-blog.md sections 4 to 6), same fixtures and doubles as
 // ingest.integration.test.mjs. The note and migration 0004 win over the brief: bot_failures has only src_slug, fail_count and
-// last_checked_at; the Worker has no /blog page route yet, so "the live page" checks are that /blog/<slug> is 404 or shows no image.
+// last_checked_at; "the live page" checks go through the Worker's /blog handler: a published post is 200 without the snapshot-only image, a draft is 404.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -93,8 +93,13 @@ test('2. an edited or published post that gains an image: R2 holds it, only the 
     assert.match(img.src_key, /^bot-images\//); assert.ok(env.MEDIA.m.has(img.src_key));
     assert.equal(img.key, null); assert.equal(img.has_newer_source, 1); // referenced only from the snapshot
     assert.equal(post.image_alt, null); assert.equal(post.src_image_alt, 'Gained'); assert.equal(post.has_newer_source, 1);
-    const res = await get(env, `/blog/${post.slug}`); // no /blog page route yet: 404; if one appears it must not show the image
-    assert.ok(res.status !== 200 || !(await res.text()).includes('bot-images'), s);
+    const res = await get(env, `/blog/${post.slug}`);
+    if (post.status === 'published') { // the live page is served, and shows no image for a snapshot-only one
+      assert.equal(res.status, 200, s);
+      const text = await res.text();
+      assert.doesNotMatch(text, /<img\b/, s); assert.ok(!text.includes('bot-images') && !text.includes(img.src_key.split('/').pop()), s);
+    } else assert.equal(res.status, 404, s); // an edited draft is not public
+    assert.equal((await get(env, '/blog/_img/' + img.src_key.slice('bot-images/'.length))).status, 404, s); // the snapshot-only image is not served
   }
 });
 
@@ -126,6 +131,7 @@ test('4a. a published post missing from 3 complete listings in a row is unpublis
   await run(env, 1000, { fetch: feed({ posts }) });
   edit(env, 'synthetic-approved-two'); publish(env, 'synthetic-approved-two');
   const gone = ['synthetic-approved-two'];
+  assert.equal((await get(env, `/blog/${one(env, gone[0]).slug}`)).status, 200); // live before the withdrawal
   const f = feed({ posts, entries: ent(posts, gone) });
   for (const [n, expected] of [[2000, 'published'], [3000, 'published'], [4000, 'unpublished']]) {
     await run(env, n, { fetch: f });
@@ -142,6 +148,8 @@ test('4b. a withdrawn draft stays a draft and visible; a reappearing post is cle
   await run(env, 1000, { fetch: feed({ posts }) });
   edit(env, 'synthetic-approved-two'); publish(env, 'synthetic-approved-two');
   const gone = ['synthetic-approved-two', 'synthetic-draft-one'];
+  assert.equal((await get(env, `/blog/${one(env, 'synthetic-approved-two').slug}`)).status, 200);
+  assert.equal((await get(env, `/blog/${one(env, 'synthetic-draft-one').slug}`)).status, 404); // a draft was never public
   const f = feed({ posts, entries: ent(posts, gone) });
   for (const n of [2000, 3000, 4000]) await run(env, n, { fetch: f });
   assert.deepEqual([one(env, 'synthetic-draft-one').status, one(env, 'synthetic-draft-one').withdrawn_at], ['draft', 4000]); // still in admin data
@@ -173,7 +181,8 @@ test('5a. a reserved slug is recorded as a failure and no row is made; the other
   assert.equal(out.result.inserted, 4); assert.equal(out.result.failed, 1);
   assert.equal(q(env, "SELECT COUNT(*) AS n FROM bot_posts WHERE src_slug = 'page' OR slug = 'page'")[0].n, 0);
   assert.deepEqual(q(env, 'SELECT src_slug, fail_count FROM bot_failures').map(r => [r.src_slug, r.fail_count]), [['page', 1]]);
-  assert.ok(out.warn.some(l => /page refused: slug_reserved/.test(l)), out.warn.join('\n'));
+  assert.ok(out.warn.some(l => /page invalid: slug_reserved/.test(l)), out.warn.join('\n'));
+  assert.equal(q(env, 'SELECT last_error FROM bot_failures')[0].last_error, 'slug_reserved');
 });
 
 test('5b. a slug held by another id gets <slug>-<6 hex of sha256(id)> and the holder is untouched', async () => {
