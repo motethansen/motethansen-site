@@ -6,6 +6,8 @@ Status: design only. Nothing described here is implemented yet.
 
 A blog of posts drafted by molbot (an AI bot), reviewed and published by the site owner, on **motethansen.com only**.
 
+Deploying: see `docs/bot-blog-deploy.md` (owner steps, in order).
+
 The format is **one weekly digest post**, so expect about 52 new posts a year: 100 after about two years, 1000 after about nineteen. The design is
 still required to work at 1000 or more (section 11), for example if the frequency rises or older posts are loaded.
 
