@@ -36,26 +36,15 @@ Owner-only steps to take the bot blog live (design: `docs/bot-blog.md`). Run the
    ```
    bash deploy.sh
    ```
-7. **Check with curl.** Check the status **and** the content-type; Pages answers unknown paths with `200 text/html`, so a 200 alone proves nothing.
+7. **Smoke check.** Run the smoke script against the deployed site:
 
    ```
-   curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' https://<site-host>/blog
-   curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' https://<site-host>/blog/<known-bad-slug>
-   curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' https://<site-host>/blog/<draft-slug>
-   curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' https://<vizneo-host>/blog
-   curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' https://<site-host>/writing
-   curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' https://<vizneo-host>/writing
+   python3 scripts/smoke_botblog.py <base-url>
+   python3 scripts/smoke_botblog.py <base-url> --vizneo-url <vizneo-url>
    ```
 
-   | Request | Expected status | Expected content-type |
-   |---|---|---|
-   | `/blog` index | 200 | `text/html` (says so if nothing is published yet) |
-   | `/blog/<known-bad-slug>` (never existed) | 404 | `text/html` (the blog's own 404 page) |
-   | `/blog/<draft-slug>` (a draft or unpublished post) | 404 | `text/html` |
-   | `<vizneo-host>/blog` | unchanged from before; per `docs/bot-blog.md` section 1 the blog is served on the main site host only, so any other host gets the same 404 as an unknown path | same as an unknown path on that host |
-   | `/writing` | 200 (unchanged) | `text/html` |
-   | `<vizneo-host>/writing` | 200 (unchanged) | `text/html` |
-
-   Compare the vizneo result with an unknown path on the same host (`/<nothing-here>`): they must be identical.
+   It covers `/blog`, a 404 slug, vizneo `/blog` and `/writing`. The script is read-only (GET requests only) and needs no secrets. It asserts
+   both the status and the content-type of each response, because Pages answers unknown paths with `200 text/html`. It does not follow
+   redirects. It exits non-zero on any mismatch.
 8. **Publish the first post.** Wait for the first import (up to about 6 hours), sign in to `/admin`, open the draft, review it, and press
    Publish. Then re-run the `/blog` and `/blog/<slug>` checks: `/blog/<slug>` should now be 200 `text/html`.

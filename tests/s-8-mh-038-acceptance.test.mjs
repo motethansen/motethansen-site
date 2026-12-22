@@ -19,7 +19,7 @@ function walk(dir, out = []) {
 const idx = (re) => { const m = re.exec(DOC); return m ? m.index : -1; };
 
 test("S-8 #4: deploy doc lists the owner steps in order", () => {
-  const order = [/Confirm the R2 bucket/i, /read-only Wasabi/i, /Add the secrets/i, /Merge the PR/i, /\*\*D1 migration/i, /^\s+bash deploy\.sh$/m, /Check with curl/i, /publish the first post/i];
+  const order = [/Confirm the R2 bucket/i, /read-only Wasabi/i, /Add the secrets/i, /Merge the PR/i, /\*\*D1 migration/i, /^\s+bash deploy\.sh$/m, /Smoke check/i, /publish the first post/i];
   const pos = order.map(idx);
   pos.forEach((p, i) => assert.ok(p >= 0, `missing step ${order[i]}`));
   for (let i = 1; i < pos.length; i++) assert.ok(pos[i] > pos[i - 1], `step ${order[i]} out of order`);
