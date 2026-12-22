@@ -6,6 +6,7 @@
  *   - external links get rel="noopener noreferrer"
  */
 import MarkdownIt from "markdown-it";
+import { renderStrictMarkdown } from "../../../src/lib/strict-markdown.js";
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: true, breaks: false });
 
@@ -62,7 +63,12 @@ md.renderer.rules.youtube_embed = (tokens, idx, opts, env) => {
     `referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe></div>\n`;
 };
 
-export const renderMarkdown = (src, { embeds = true } = {}) => md.render(String(src || ""), { embeds });
+export const renderMarkdown = (src, opts = {}) => {
+  // Strict mode is for untrusted (bot) posts; remote images and embeds stay off unless asked for explicitly.
+  if (opts.mode === "strict") return renderStrictMarkdown(src, opts);
+  const { embeds = true } = opts;
+  return md.render(String(src || ""), { embeds });
+};
 
 /** Plain-text excerpt for descriptions when none was written. */
 export function excerpt(src, n = 180) {

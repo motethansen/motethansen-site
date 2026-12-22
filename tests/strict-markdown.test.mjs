@@ -80,3 +80,25 @@ test('youtube is never an embed by default; opt-in gives one nocookie iframe', (
 test('deterministic', () => {
   assert.equal(renderStrictMarkdown(POST), renderStrictMarkdown(POST));
 });
+
+import { renderMarkdown } from '../workers/articles/src/render.js';
+
+test('renderMarkdown strict mode: escapes script, drops remote images and YouTube, https links only', () => {
+  const src = [
+    '<script>alert(1)</script>', '',
+    '[a](http://x.test) [b](javascript:alert(1)) [c](https://ok.test/p)', '',
+    '![remote](https://evil.test/i.png)', '',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+  ].join('\n');
+  const html = renderMarkdown(src, { mode: 'strict' });
+  assert.ok(!html.includes('<script'));
+  assert.ok(html.includes('&lt;script&gt;'));
+  assert.ok(!html.includes('<img'));
+  assert.ok(!html.includes('<iframe'));
+  assert.equal(html.split('<a ').length - 1, 1);
+  assert.ok(html.includes('href="https://ok.test/p"'));
+  const opted = renderMarkdown('[v](https://youtu.be/abcdefghijk)', { mode: 'strict', allowEmbeds: true });
+  assert.ok(opted.includes('youtube-nocookie.com'));
+  // default mode is still the original renderer (its byte-for-byte output is pinned in snapshots.test.mjs)
+  assert.ok(renderMarkdown('[a](http://x.test)').includes('target="_blank"'));
+});
