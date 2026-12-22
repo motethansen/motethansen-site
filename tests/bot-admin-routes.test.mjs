@@ -129,3 +129,62 @@ test("other hosts get 404 after auth", async () => {
   const r = await route(new Request("https://vizneo.com/api/admin/bot-posts", { headers: { cookie: await cookie() } }), env);
   assert.equal(r.status, 404);
 });
+
+const addImage = (env, o) => env.DB.raw.prepare(`INSERT INTO bot_images (molbot_id, src_path, src_key, src_bytes, key, status, has_newer_source, created_at, updated_at)
+  VALUES (?, 'x.png', ?, 1, ?, 'draft', ?, 1, 1)`).run(POST, o.srcKey ?? null, o.key ?? null, o.newer ? 1 : 0);
+const imgs = t => (t.match(/<img [^>]*>/g) || []);
+
+test("editor preview: removed image disappears and added image shows after 'Use molbot's version'", async () => {
+  // molbot removed the image: src_image_path NULL, served key set
+  let { env, add } = seed(0);
+  add(POST, "has-img", { newer: 1 }); addImage(env, { key: KEY, newer: true });
+  let t = await (await get(env, `/api/admin/bot-posts/${POST}`)).text();
+  assert.ok(imgs(t).length >= 1); assert.match(t, /bot-posts\/b+\/image"/); assert.doesNotMatch(t, /style="/);
+  assert.equal((await post(env, `/api/admin/bot-posts/${POST}/use-molbot`, { version: "1" })).status, 303);
+  t = await (await get(env, `/api/admin/bot-posts/${POST}`)).text();
+  assert.equal(imgs(t).length, 0);
+  // molbot added an image: src_key set, served key empty
+  ({ env, add } = seed(0));
+  add(POST, "no-img", { newer: 1, imgPath: "x.png" }); addImage(env, { srcKey: KEY2, newer: true });
+  t = await (await get(env, `/api/admin/bot-posts/${POST}`)).text();
+  assert.match(t, /image\?src=1/);
+  await post(env, `/api/admin/bot-posts/${POST}/use-molbot`, { version: "1" });
+  t = await (await get(env, `/api/admin/bot-posts/${POST}`)).text();
+  assert.equal(imgs(t).length, 1); assert.doesNotMatch(t, /src=1/);
+});
+
+test("title-only save keeps an unchanged short or reserved slug; a changed slug is checked", async () => {
+  const { env, add } = seed(0);
+  add("s1", "ab"); add("s2", "page");
+  for (const [id, slug] of [["s1", "ab"], ["s2", "page"]]) {
+    const r = await post(env, `/api/admin/bot-posts/${id}/save`, { version: "1", title: "Only title", slug, body: "Mine body" });
+    assert.equal(r.status, 303); assert.equal(row(env, id).title, "Only title"); assert.equal(row(env, id).slug, slug);
+  }
+  assert.equal((await post(env, "/api/admin/bot-posts/s1/save", { version: "2", title: "t", slug: "zz", body: "b" })).status, 400);
+  assert.equal((await post(env, "/api/admin/bot-posts/s1/save", { version: "2", title: "t", slug: "_img", body: "b" })).status, 400);
+});
+
+test("publish while the newer flag is set publishes the owner's version, flag left as is", async () => {
+  const { env, add } = seed(0);
+  add(POST, "flagged", { newer: 1 }); addImage(env, { key: KEY, newer: true });
+  assert.equal((await post(env, `/api/admin/bot-posts/${POST}/publish`, { version: "1" })).status, 303);
+  const r = row(env, POST);
+  assert.equal(r.status, "published"); assert.equal(r.has_newer_source, 1); assert.equal(r.body_md, "Mine body");
+  const t = await (await get(env, `/api/admin/bot-posts/${POST}`)).text();
+  assert.match(t, /Use molbot's version/); assert.match(t, /Keep mine/); assert.match(t, /name="version" value="2"/);
+});
+
+test("renamed address: the old (molbot) address redirects through the public route", async () => {
+  const { env, add } = seed(0);
+  add(POST, "molbot-address");
+  await post(env, `/api/admin/bot-posts/${POST}/publish`, { version: "1" });
+  await post(env, `/api/admin/bot-posts/${POST}/save`, { version: "2", title: "T", slug: "my-address", body: "b" });
+  assert.equal(row(env, POST).src_slug, "molbot-address");
+  const pub = p => route(new Request(`https://motethansen.com${p}`), env);
+  const r = await pub("/blog/molbot-address");
+  assert.equal(r.status, 301); assert.equal(r.headers.get("location"), "/blog/my-address");
+  assert.equal((await pub("/blog/my-address")).status, 200);
+  await post(env, `/api/admin/bot-posts/${POST}/save`, { version: "3", title: "T", slug: "third-address", body: "b" });
+  assert.equal((await pub("/blog/my-address")).status, 404);
+  assert.equal((await pub("/blog/molbot-address")).headers.get("location"), "/blog/third-address");
+});

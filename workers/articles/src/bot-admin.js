@@ -96,7 +96,7 @@ async function editorView(env, id, { message = "", mine = null, status = 200 } =
   const hidden = `<input type="hidden" name="version" value="${p.version}">`;
   const form = (action, label, extra = "") => `<form method="post" action="${BASE}/${esc(id)}/${action}">${hidden}<button type="submit">${label}</button>${extra}</form>`;
   const newer = p[COLS.newer] || (img && img[COLS.newer]);
-  const imgTag = (src, alt) => `<img src="${BASE}/${esc(id)}/image${src ? "?src=1" : ""}" alt="${esc(alt || "")}" style="max-width:100%">`;
+  const imgTag = (src, alt) => `<img src="${BASE}/${esc(id)}/image${src ? "?src=1" : ""}" alt="${esc(alt || "")}" class="bot-img">`;
   const compare = newer ? `<section><h2>Newer from molbot</h2>
     <p>Molbot's snapshot changed after you last chose. Your version is the form below.</p>
     <h3>Molbot's title</h3><p>${esc(p[COLS.srcTitle])}</p>
@@ -104,20 +104,23 @@ async function editorView(env, id, { message = "", mine = null, status = 200 } =
     ${img && img[COLS.srcImageKey] ? `<h3>Molbot's image</h3>${imgTag(true, p[COLS.srcImageAlt])}` : ""}
     ${img && img[COLS.imageKey] ? `<h3>Current image</h3>${imgTag(false, p[COLS.imageAlt])}` : ""}
     <div>${form("use-molbot", "Use molbot's version")} ${form("keep-mine", "Keep mine")}</div></section>` : "";
+  // The preview shows what is stored (strict renderer, no inline images); the cover comes only from the admin image route.
+  const preview = `<section><h2>Preview</h2>${img && img[COLS.imageKey] ? imgTag(false, p[COLS.imageAlt]) : ""}
+    <div>${renderMarkdown(p[COLS.body], { mode: "strict", imageUrlFor: () => null })}</div></section>`;
   const notes = [
     p.withdrawn_at ? "<p>Molbot no longer lists this post. Publishing it again keeps it on the site until molbot lists it again.</p>" : "",
   ].join("");
   const lost = mine ? `<section><h2>Your unsaved text</h2><p>Copy what you need from here.</p><p><strong>${esc(mine.title)}</strong> (address: ${esc(mine.slug)})</p><pre>${esc(mine.body)}</pre></section>` : "";
   return page(`<h1>${esc(p[COLS.title])}</h1>
-    ${message ? `<p role="alert"><strong>${esc(message)}</strong></p>` : ""}${notes}
-    <p>Status: ${esc(p[COLS.status])} · <a href="${BASE}/${esc(id)}/failures">Import failures</a></p>
+    ${message ? `<p class="msg" role="alert"><strong>${esc(message)}</strong></p>` : ""}${notes}
+    <p><span class="chip ${p[COLS.status] === "published" ? "published" : ""}">${esc(p[COLS.status])}</span> · <a href="${BASE}/${esc(id)}/failures">Import failures</a></p>
     <form method="post" action="${BASE}/${esc(id)}/save">${hidden}
       <label for="title">Title</label><input id="title" name="title" value="${esc(p[COLS.title])}" maxlength="200" required>
       <label for="slug">Address (slug)</label><input id="slug" name="slug" value="${esc(p[COLS.slug])}" maxlength="100" required>
       <label for="body">Text (Markdown)</label><textarea id="body" name="body" rows="24" required>${esc(p[COLS.body])}</textarea>
       <button type="submit">Save</button></form>
     <div>${p[COLS.status] === "published" ? form("unpublish", "Unpublish") : form("publish", "Publish")}</div>
-    ${compare}${lost}`, status);
+    ${preview}${compare}${lost}`, status);
 }
 
 async function write(request, env, id, action, now) {
