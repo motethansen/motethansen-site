@@ -175,3 +175,19 @@ test("10. cron race: a snapshot write between the read and 'Use molbot's version
   const p = row(env, "m1");
   assert.deepEqual([p.title, p.body_md, p.version, p.has_newer_source], ["Owner title", "Owner body", 3, 1]);
 });
+
+test("11. preview uses the strict renderer (raw HTML and inline images inert); image is served only through the authenticated admin route", async () => {
+  const env = makeEnv();
+  addBot(env, POST, "strict-post");
+  env.DB.raw.prepare("UPDATE bot_posts SET body_md = ? WHERE molbot_id = ?")
+    .run("Hi <script>alert(1)</script> ![x](https://evil.example/p.png) <img src=x onerror=alert(2)>", POST);
+  addImage(env, { key: KEY });
+  await env.MEDIA.put(KEY, new Uint8Array([1, 2, 3]), { httpMetadata: { contentType: "image/png" } });
+  const html = await (await get(env, `/api/admin/bot-posts/${POST}`)).text();
+  const preview = html.slice(html.indexOf("<h2>Preview</h2>"));
+  assert.doesNotMatch(preview, /<script|<img src="?x|evil\.example/);
+  assert.match(html, /\/api\/admin\/bot-posts\/[^"]+\/image/);
+  assert.equal((await get(env, `/api/admin/bot-posts/${POST}/image`)).status, 200);
+  assert.notEqual((await get(env, `/api/admin/bot-posts/${POST}/image`, false)).status, 200);
+  assert.notEqual((await route(new Request(`https://motethansen.com/media/${KEY}`), env)).status, 200);
+});
