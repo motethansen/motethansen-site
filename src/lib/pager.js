@@ -13,22 +13,21 @@ export function parsePageParam(raw) {
   return Number(raw);
 }
 
-export function computePager({ total, page, pageSize = PAGE_SIZE }) {
-  const totalPages = total > 0 ? Math.ceil(total / pageSize) : 0;
-  const inRange = total > 0 ? page >= 1 && page <= totalPages : page === 1;
-  const hasOlder = page < totalPages;
+// No total count: a page fetches pageSize + 1 rows (fetchLimit) at `offset`. The extra row only says whether an
+// older page exists. Pass rows = the number of rows the query returned; 0 rows on page >= 2 is "not found".
+export function computePager({ page, rows = 0, pageSize = PAGE_SIZE }) {
+  const hasOlder = rows > pageSize;
   const hasNewer = page > 1;
   return {
     page,
     pageSize,
-    totalPages,
     offset: (page - 1) * pageSize,
-    limit: pageSize,
+    fetchLimit: pageSize + 1,
     hasOlder,
     hasNewer,
     olderPage: hasOlder ? page + 1 : null,
     newerPage: hasNewer ? page - 1 : null,
-    inRange,
+    empty: rows === 0,
   };
 }
 
@@ -36,13 +35,12 @@ export function pageHref(basePath, n) {
   return n === 1 ? basePath : `${basePath}/page/${n}`;
 }
 
-export function decidePageAction({ rawPage, total }) {
+// Decides from the raw page parameter alone; the caller then runs the query and uses computePager on the rows.
+export function decidePageAction({ rawPage }) {
   const page = parsePageParam(rawPage);
   if (page === null) return { action: "not-found" };
   if (page === 1) return { action: "redirect-first" };
-  const pager = computePager({ total, page });
-  if (!pager.inRange) return { action: "not-found" };
-  return { action: "render", pager };
+  return { action: "query", page };
 }
 
 export function renderPagerHtml({ pager, basePath, escapeHtml }) {

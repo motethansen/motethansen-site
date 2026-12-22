@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { PAGE_SIZE, parsePageParam, computePager, pageHref, decidePageAction, renderPagerHtml } from "../src/lib/pager.js";
 
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-const html = (total, page) => renderPagerHtml({ pager: computePager({ total, page }), basePath: "/blog", escapeHtml: esc });
+const html = (page, rows) => renderPagerHtml({ pager: computePager({ page, rows }), basePath: "/blog", escapeHtml: esc });
 
 test("PAGE_SIZE is 10", () => assert.equal(PAGE_SIZE, 10));
 
@@ -19,95 +19,82 @@ test("parsePageParam rejects everything else", () => {
   }
 });
 
-test("0 posts: one legal empty page, no links", () => {
-  const p = computePager({ total: 0, page: 1 });
-  assert.equal(p.totalPages, 0);
-  assert.equal(p.inRange, true);
+// rows = what the query (LIMIT 11 at offset (page-1)*10) returned for that page.
+test("computePager asks for pageSize + 1 rows and never for a total", () => {
+  const p = computePager({ page: 3, rows: 11 });
+  assert.equal(p.offset, 20);
+  assert.equal(p.fetchLimit, 11);
+  assert.equal("totalPages" in p, false);
+});
+
+test("0 rows on page 1: legal empty state, no links", () => {
+  const p = computePager({ page: 1, rows: 0 });
+  assert.equal(p.empty, true);
   assert.equal(p.hasOlder, false);
   assert.equal(p.hasNewer, false);
-  assert.equal(html(0, 1), "");
-  assert.deepEqual(decidePageAction({ rawPage: "2", total: 0 }), { action: "not-found" });
-  assert.equal(computePager({ total: 0, page: 2 }).inRange, false);
+  assert.equal(html(1, 0), "");
 });
 
-test("1 post: one page", () => {
-  const p = computePager({ total: 1, page: 1 });
-  assert.equal(p.totalPages, 1);
-  assert.equal(p.offset, 0);
-  assert.equal(p.limit, 10);
-  assert.equal(p.hasOlder, false);
-  assert.equal(html(1, 1), "");
+test("10 rows: no Older (the 11th row is what says there is more)", () => {
+  assert.equal(computePager({ page: 1, rows: 10 }).hasOlder, false);
+  assert.equal(html(1, 10), "");
+  assert.equal(computePager({ page: 1, rows: 11 }).hasOlder, true);
 });
 
-test("exactly 10 posts: one page, no Older", () => {
-  const p = computePager({ total: 10, page: 1 });
-  assert.equal(p.totalPages, 1);
-  assert.equal(p.hasOlder, false);
-  assert.equal(html(10, 1), "");
-  assert.deepEqual(decidePageAction({ rawPage: "2", total: 10 }), { action: "not-found" });
-});
-
-test("11 posts: page 2 has 1 post; Older only on page 1, Newer only on page 2", () => {
-  const p1 = computePager({ total: 11, page: 1 });
-  const p2 = computePager({ total: 11, page: 2 });
-  assert.equal(p1.totalPages, 2);
+test("11 posts: page 1 fetches 11 rows (Older), page 2 fetches 1 (Newer only)", () => {
+  const p1 = computePager({ page: 1, rows: 11 });
+  const p2 = computePager({ page: 2, rows: 1 });
   assert.equal(p2.offset, 10);
-  assert.equal(Math.min(p2.limit, 11 - p2.offset), 1);
   assert.equal(p1.hasOlder, true);
   assert.equal(p1.hasNewer, false);
   assert.equal(p2.hasOlder, false);
   assert.equal(p2.hasNewer, true);
   assert.equal(p1.olderPage, 2);
   assert.equal(p2.newerPage, 1);
-  const h1 = html(11, 1), h2 = html(11, 2);
+  const h1 = html(1, 11), h2 = html(2, 1);
   assert.match(h1, /rel="next"/);
   assert.doesNotMatch(h1, /rel="prev"/);
   assert.match(h2, /rel="prev"/);
   assert.doesNotMatch(h2, /rel="next"/);
 });
 
-test("20 and 21 posts", () => {
-  assert.equal(computePager({ total: 20, page: 1 }).totalPages, 2);
-  assert.equal(computePager({ total: 20, page: 2 }).hasOlder, false);
-  assert.equal(computePager({ total: 21, page: 1 }).totalPages, 3);
-  const mid = computePager({ total: 21, page: 2 });
+test("21 posts: page 2 fetches 11 rows and has both links, page 3 only Newer", () => {
+  const mid = computePager({ page: 2, rows: 11 });
   assert.equal(mid.hasOlder, true);
   assert.equal(mid.hasNewer, true);
   assert.equal(mid.olderPage, 3);
   assert.equal(mid.newerPage, 1);
-  assert.equal(computePager({ total: 21, page: 3 }).offset, 20);
-  assert.match(html(21, 2), /rel="next".*rel="prev"/);
+  assert.equal(computePager({ page: 3, rows: 1 }).offset, 20);
+  assert.equal(computePager({ page: 3, rows: 1 }).hasOlder, false);
+  assert.match(html(2, 11), /rel="next".*rel="prev"/);
 });
 
 test("page 1 redirects to the base path", () => {
-  assert.deepEqual(decidePageAction({ rawPage: "1", total: 25 }), { action: "redirect-first" });
-  assert.deepEqual(decidePageAction({ rawPage: "1", total: 0 }), { action: "redirect-first" });
+  assert.deepEqual(decidePageAction({ rawPage: "1" }), { action: "redirect-first" });
 });
 
-test("page 0, negative, non-numeric and out-of-range are not-found", () => {
-  for (const raw of ["0", "-1", "abc", "1.5", "02", "", "4"]) {
-    assert.deepEqual(decidePageAction({ rawPage: raw, total: 21 }), { action: "not-found" }, raw);
+test("page 0, negative, non-numeric and leading zero are not-found", () => {
+  for (const raw of ["0", "-1", "abc", "1.5", "02", ""]) {
+    assert.deepEqual(decidePageAction({ rawPage: raw }), { action: "not-found" }, raw);
   }
 });
 
-test("valid page renders", () => {
-  const d = decidePageAction({ rawPage: "3", total: 21 });
-  assert.equal(d.action, "render");
-  assert.equal(d.pager.page, 3);
-  assert.equal(d.pager.inRange, true);
+test("a valid page number is queried (range is decided by the rows, not here)", () => {
+  assert.deepEqual(decidePageAction({ rawPage: "3" }), { action: "query", page: 3 });
+  assert.deepEqual(decidePageAction({ rawPage: "99" }), { action: "query", page: 99 });
 });
 
 test("hrefs", () => {
   assert.equal(pageHref("/blog", 1), "/blog");
   assert.equal(pageHref("/blog", 2), "/blog/page/2");
-  const h = html(21, 2);
+  const h = html(2, 11);
   assert.match(h, /<nav class="pager" aria-label="Pagination">/);
   assert.match(h, /<a rel="next" href="\/blog\/page\/3">Older<\/a>/);
   assert.match(h, /<a rel="prev" href="\/blog">Newer<\/a>/);
-  assert.match(html(21, 3), /<a rel="prev" href="\/blog\/page\/2">Newer<\/a>/);
+  assert.match(html(3, 1), /<a rel="prev" href="\/blog\/page\/2">Newer<\/a>/);
 });
 
 test("renderPagerHtml escapes the base path", () => {
-  const h = renderPagerHtml({ pager: computePager({ total: 11, page: 1 }), basePath: '/a"b', escapeHtml: esc });
+  const h = renderPagerHtml({ pager: computePager({ page: 1, rows: 11 }), basePath: '/a"b', escapeHtml: esc });
   assert.match(h, /href="\/a&quot;b\/page\/2"/);
 });

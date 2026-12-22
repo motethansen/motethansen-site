@@ -194,8 +194,8 @@ test("AC7 vizneo.com: /blog routes are indistinguishable from any unknown path",
   }
 });
 
-test("AC8 /writing and vizneo home responses equal the committed snapshots' generating routes (see snapshots.test.mjs) and fixtures untouched", () => {
-  for (const f of ["writing-list.motethansen.txt", "writing-slug.motethansen.txt", "writing-list.vizneo.txt", "home.vizneo.txt"]) assert.ok(existsSync(new URL(f, SNAP)), f);
+test("AC8 /writing snapshots and the home-page hash equal the committed snapshots' generating routes (see snapshots.test.mjs) and fixtures untouched", () => {
+  for (const f of ["writing-list.motethansen.txt", "writing-slug.motethansen.txt", "writing-list.vizneo.txt", "home.motethansen.sha256"]) assert.ok(existsSync(new URL(f, SNAP)), f);
 });
 
 test("AC9 /blog responses carry a restrictive CSP", async () => {

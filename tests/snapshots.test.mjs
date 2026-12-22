@@ -2,6 +2,7 @@
  * Byte-for-byte snapshots of the default (non-strict) rendering paths. Fixtures live in tests/snapshots/ and were
  * generated from the code before strict mode was added. Regenerate only on purpose: UPDATE_SNAPSHOTS=1 node --test.
  */
+import { createHash } from "node:crypto";
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -55,6 +56,12 @@ test("snapshots (default mode)", async t => {
   expectSnapshot("writing-list.vizneo.txt", await get("vizneo.com", "/writing/"));
   expectSnapshot("writing-slug.motethansen.txt", await get("motethansen.com", "/writing/alpha-post/"));
   expectSnapshot("writing-slug.vizneo.txt", await get("vizneo.com", "/writing/beta-post/"));
-  // The Worker has no route for "/" (the Pages site serves home pages); this pins what it answers today.
-  expectSnapshot("home.vizneo.txt", await get("vizneo.com", "/"));
+});
+
+// What is protected: the home page Pages serves at "/" (and, as its fallback, for unknown paths) is the static file
+// public/index.html. The hash was taken from origin/main's copy; this fails if the file changes without a deliberate update.
+// vizneo.com's own home page is NOT served by this repo (a separate Vite app Worker), so it cannot be snapshotted here.
+test("home page file public/index.html is unchanged from main", () => {
+  const sha = createHash("sha256").update(readFileSync(new URL("../public/index.html", import.meta.url))).digest("hex");
+  assert.equal(sha, readFileSync(new URL("home.motethansen.sha256", DIR), "utf8").trim(), "public/index.html changed");
 });

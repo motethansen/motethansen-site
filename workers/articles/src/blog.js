@@ -3,7 +3,7 @@
  * Only reached for the motethansen.com host (index.js checks it). Every response, 404s included, carries the same
  * script-free CSP. Only rows with status = 'published' are ever read, so drafts and unpublished posts are 404.
  */
-import { parsePageParam, computePager, decidePageAction, renderPagerHtml } from "../../../src/lib/pager.js";
+import { PAGE_SIZE, parsePageParam, computePager, decidePageAction, renderPagerHtml } from "../../../src/lib/pager.js";
 import { renderMarkdown } from "./render.js";
 import { esc } from "./templates.js";
 
@@ -66,25 +66,27 @@ async function listPage(env, pager, rows, basePath) {
   return html(shell({ title: "Bot blog — Michael Motet Hansen", description: "Posts drafted by an AI bot and reviewed by the site owner.", canonical, body }), 200, { "Cache-Control": CACHE });
 }
 
-const countPublished = async db => (await db.prepare("SELECT COUNT(*) AS n FROM bot_posts WHERE status = 'published'").first())?.n ?? 0;
-
-async function pageRows(db, pager) {
+async function fetchRows(db, page) {
+  const offset = (page - 1) * PAGE_SIZE;
   const { results } = await db.prepare(
     "SELECT molbot_id, slug, title, summary, first_published_at FROM bot_posts WHERE status = 'published' " +
-    "ORDER BY first_published_at DESC, molbot_id DESC LIMIT ? OFFSET ?").bind(pager.limit, pager.offset).all();
+    "ORDER BY first_published_at DESC, molbot_id DESC LIMIT ? OFFSET ?").bind(PAGE_SIZE + 1, offset).all();
   return results;
 }
 
+// One query, no COUNT. The 11th row only decides whether "Older" exists; it is never shown.
 async function serveList(env, rawPage) {
-  const total = await countPublished(env.DB);
-  if (rawPage === null) {
-    const pager = computePager({ total, page: 1 });
-    return listPage(env, pager, total ? await pageRows(env.DB, pager) : [], "/blog");
+  let page = 1;
+  if (rawPage !== null) {
+    const d = decidePageAction({ rawPage });
+    if (d.action === "redirect-first") return redirect("/blog");
+    if (d.action !== "query") return notFound();
+    page = d.page;
   }
-  const d = decidePageAction({ rawPage, total });
-  if (d.action === "redirect-first") return redirect("/blog");
-  if (d.action !== "render") return notFound();
-  return listPage(env, d.pager, await pageRows(env.DB, d.pager), "/blog");
+  const rows = await fetchRows(env.DB, page);
+  if (!rows.length && page > 1) return notFound();
+  const pager = computePager({ page, rows: rows.length });
+  return listPage(env, pager, rows.slice(0, PAGE_SIZE), "/blog");
 }
 
 async function serveImage(env, path, method) {
