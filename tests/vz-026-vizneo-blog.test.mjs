@@ -20,7 +20,7 @@ function seed() {
       src_disclaimer, src_author_label, src_authorship_kind, src_author_name, src_editor_label, src_word_count, slug, title, summary, excerpt, body_md,
       citations, status, source_hash, first_published_at, created_at, updated_at, last_checked_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,'h',?,?,1,1)`).run(
-    id, o.site || "vizneo", o.v || 1, slug, "t", "s", "e", "b", o.srcCites || "[]", o.aiLabel ?? "Written by AI", o.disclaimer || "d", o.authorLabel || "feed author",
+    id, o.site || "vizneo", o.v || 1, slug, "t", "s", "e", "b", o.srcCites || "[]", o.aiLabel ?? "Written by AI", o.disclaimer ?? "d", o.authorLabel || "feed author",
     o.kind ?? null, o.name ?? null, o.editor ?? null, slug, o.title || `Title ${slug}`, "A short summary", "ex", o.body || "Hello there", o.cites || "[]",
     status, o.at ?? 1000, o.created ?? 1);
   const img = (id, key, status) => env.DB.raw.prepare(
@@ -347,4 +347,77 @@ test("cron: minute 47 runs vizneo's import, minute 17 motethansen's, and any oth
     }
   } finally { globalThis.fetch = orig; console.log = l; console.warn = w; }
   assert.deepEqual(seen.map(u => /sites\/([a-z.]+)\//.exec(u)[1]), ["vizneo.com", "motethansen.com", "motethansen.com"]);
+});
+
+// ---- added after the independent review ----
+
+test("importer: a motethansen run whose index lacks a post never touches vizneo rows, however many runs", quiet(async () => {
+  const env = ienv();
+  const f = store({ "vizneo.com": { entries: ent("v-one"), posts: { "v-one": mkPost("v-one") } },
+    "motethansen.com": { entries: ent("m-one", "m-two"), posts: { "m-one": mkPost("m-one"), "m-two": mkPost("m-two") } } });
+  await runIngest(env, 100, { fetch: f, site: "vizneo" });
+  await runIngest(env, 100, { fetch: f, site: "motethansen" });
+  env.DB.raw.exec("UPDATE bot_posts SET status = 'published', first_published_at = 5");
+  // molbot drops m-two from motethansen's index: after three runs it is withdrawn there, and only there
+  const f2 = store({ "vizneo.com": { entries: ent("v-one"), posts: { "v-one": mkPost("v-one") } },
+    "motethansen.com": { entries: ent("m-one"), posts: { "m-one": mkPost("m-one") } } });
+  for (let i = 0; i < 4; i++) await runIngest(env, 200 + i, { fetch: f2, site: "motethansen" });
+  const rows = q(env, "SELECT slug, status, missing_runs FROM bot_posts ORDER BY slug");
+  assert.deepEqual(rows.map(r => [r.slug, r.status, r.missing_runs]), [["m-one", "published", 0], ["m-two", "unpublished", 3], ["v-one", "published", 0]]);
+}));
+
+test("importer: a vizneo failure record is cleared when the post later reads as valid", quiet(async () => {
+  const env = ienv();
+  const bad = { ...mkPost("fix-me"), schema_version: 9 };
+  await runIngest(env, 100, { fetch: store({ "vizneo.com": { entries: ent("fix-me"), posts: { "fix-me": bad } } }), site: "vizneo" });
+  assert.deepEqual(q(env, "SELECT src_slug FROM bot_failures"), [{ src_slug: "vizneo/fix-me" }]);
+  await runIngest(env, 110, { fetch: store({ "vizneo.com": { entries: ent("fix-me"), posts: { "fix-me": mkPost("fix-me") } } }), site: "vizneo" });
+  assert.deepEqual(q(env, "SELECT src_slug FROM bot_failures"), []);
+  assert.deepEqual(q(env, "SELECT slug, site FROM bot_posts"), [{ slug: "fix-me", site: "vizneo" }]);
+}));
+
+test("admin: no action on a post of the other site changes it (save, publish, unpublish, use-molbot, keep-mine), on either host", async () => {
+  const { env, add } = seed();
+  add("m", "mote-one", "published", { site: "motethansen", title: "Mote one" });
+  add("v", "viz-one", "published", { site: "vizneo", title: "Viz one" });
+  const snap = () => JSON.stringify(q2(env));
+  const q2 = e => e.DB.raw.prepare("SELECT molbot_id, title, slug, status, version, owner_edited_at FROM bot_posts ORDER BY molbot_id").all().map(r => ({ ...r }));
+  const before = snap();
+  for (const action of ["save", "publish", "unpublish", "use-molbot", "keep-mine"]) {
+    const fields = { version: "1", title: "Hijacked", slug: "hijacked", body: "x" };
+    assert.equal((await apost(env, `/api/admin/bot-posts/m/${action}`, fields, VIZ)).status, 404, `vizneo host, ${action}`);
+    assert.equal((await apost(env, `/api/admin/bot-posts/v/${action}`, fields, MOTE)).status, 404, `motethansen host, ${action}`);
+  }
+  assert.equal(snap(), before);
+});
+
+test("admin: a redirect is protected only inside its own site (a vizneo source slug does not block a motethansen rename)", async () => {
+  const { env, add } = seed();
+  add("v", "viz-new", "published", { site: "vizneo" });
+  env.DB.raw.exec("UPDATE bot_posts SET src_slug = 'taken-by-redirect' WHERE molbot_id = 'v'");
+  add("m", "mote-draft", "draft", { site: "motethansen" });
+  let r = await apost(env, "/api/admin/bot-posts/m/save", { version: "1", title: "Mote", slug: "taken-by-redirect", body: "x" }, MOTE);
+  assert.equal(r.status, 303);
+  // inside the same site it is still refused
+  add("v2", "viz-draft", "draft", { site: "vizneo" });
+  r = await apost(env, "/api/admin/bot-posts/v2/save", { version: "1", title: "Viz", slug: "taken-by-redirect", body: "x" }, VIZ);
+  assert.equal(r.status, 409);
+});
+
+test("an owner post with no disclaimer of its own shows none on vizneo.com (its standard line says an AI wrote it); motethansen.com is unchanged", async () => {
+  const { env, add } = seed();
+  add("o", "owner-v", "published", { site: "vizneo", v: 2, kind: "owner", name: "Pat", authorLabel: "Written by Pat", aiLabel: "", disclaimer: "" });
+  add("o2", "owner-m", "published", { site: "motethansen", v: 2, kind: "owner", name: "Pat", authorLabel: "Written by Pat", aiLabel: "", disclaimer: "" });
+  const v = (await text(env, "/blog/owner-v", VIZ)).t;
+  assert.doesNotMatch(v, /class="disclaimer|drafted by an AI|written by an AI|class="ai-label"/);
+  const m = (await text(env, "/blog/owner-m", MOTE)).t;
+  assert.match(m, /class="disclaimer bb-disclaimer"/); assert.match(m, /investment advice/);
+});
+
+test("host names that are also object property names are not sites (no blog, no admin, no error)", async () => {
+  const { env } = seed();
+  for (const host of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+    assert.equal((await get(env, "/blog", host)).status, 404, host);
+    assert.equal((await aget(env, "/api/admin/bot-posts", host)).status, 404, host);
+  }
 });

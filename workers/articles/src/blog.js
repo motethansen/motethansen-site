@@ -178,6 +178,7 @@ const THEMES = {
     notFoundText: 'That page does not exist. <a href="/blog">Back to the bot blog</a>',
     authorLabel: AUTHOR_LABEL,
     disclaimer: DISCLAIMER,
+    ownerDisclaimerFallback: DISCLAIMER,
   },
   vizneo: {
     origin: "https://vizneo.com",
@@ -197,9 +198,10 @@ const THEMES = {
     notFoundText: 'That page does not exist. <a href="/blog">Back to the blog</a>',
     authorLabel: "an AI writer",
     disclaimer: "This post was written by an AI and read by the site owner before it was published. It is general information, not advice.",
+    ownerDisclaimerFallback: "",
   },
 };
-export const themeOf = site => THEMES[site] || null;
+export const themeOf = site => (Object.hasOwn(THEMES, site) ? THEMES[site] : null);
 
 function shell(t, { title, description, canonical, body }) {
   return `<!DOCTYPE html>
@@ -282,7 +284,7 @@ async function listPage(t, pager, rows, basePath) {
 
 // `site` is written into the SQL like `status`, so the partial index applies; it is one of the THEMES keys, never request text.
 async function fetchRows(db, page, site) {
-  if (!THEMES[site]) throw new Error("unknown blog site");
+  if (!BLOG_SITES.includes(site) || !Object.hasOwn(THEMES, site)) throw new Error("unknown blog site");
   const offset = (page - 1) * PAGE_SIZE;
   const { results } = await db.prepare(
     "SELECT p.molbot_id, p.slug, p.title, p.summary, p.first_published_at, " +
@@ -368,6 +370,13 @@ function bylineHtml(t, p) {
   return `<p class="article__meta bb-byline"><span class="ai-label">${esc(AI_LABEL)}</span><span class="author-label">${esc(t.authorLabel)}</span>${date}</p>`;
 }
 
+// An owner post shows its own disclaimer. When it has none, motethansen.com keeps showing its standard line (unchanged); vizneo.com
+// shows nothing, because its standard line says an AI wrote the post and an owner post has no AI chip.
+function disclaimerOf(t, p) {
+  if (p.src_authorship_kind === "owner") return p.src_disclaimer || t.ownerDisclaimerFallback;
+  return t.disclaimer;
+}
+
 function postPage(t, p, imageKey) {
   const url = `${t.origin}${slugHref(p.slug)}`;
   const m = imageKey && String(imageKey).match(/^bot-images\/([0-9a-f]{16})\/([0-9a-f]{64})\.png$/);
@@ -377,7 +386,7 @@ function postPage(t, p, imageKey) {
     <h1 class="section__title">${esc(p.title)}</h1>
     ${bylineHtml(t, p)}
     ${cover}
-    <p class="disclaimer bb-disclaimer"><em>${esc(p.src_authorship_kind === "owner" && p.src_disclaimer ? p.src_disclaimer : t.disclaimer)}</em></p>
+    ${disclaimerOf(t, p) ? `<p class="disclaimer bb-disclaimer"><em>${esc(disclaimerOf(t, p))}</em></p>` : ""}
     <div class="article__body bb-prose">${renderMarkdown(p.body_md, { mode: "strict", imageUrlFor })}</div>
     ${sourcesHtml(p.citations)}
     <p class="bb-end"><a class="bb-back" href="/blog">← All posts</a></p>
@@ -387,7 +396,7 @@ function postPage(t, p, imageKey) {
 
 /** Returns a Response for a /blog path of the given site ("motethansen" or "vizneo"), or null when the path is not under /blog. */
 export async function blogRoute(request, env, path, site = "motethansen") {
-  const t = THEMES[site];
+  const t = themeOf(site);
   if (!t) return null;
   if (path !== "/blog" && !path.startsWith("/blog/")) return null;
   const method = request.method;

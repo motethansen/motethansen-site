@@ -32,7 +32,8 @@ const missing = () => page("<h1>Not found</h1>", 404);
 const when = s => (s ? new Date(s * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "never");
 
 export async function botAdminRoute(request, env, sub, now = Math.floor(Date.now() / 1000)) {
-  const site = ADMIN_HOSTS[new URL(request.url).hostname];
+  const host = new URL(request.url).hostname;
+  const site = Object.hasOwn(ADMIN_HOSTS, host) ? ADMIN_HOSTS[host] : undefined;
   if (!site) return new Response("Not found", { status: 404, headers: HEADERS });
   const method = request.method;
   const url = new URL(request.url);

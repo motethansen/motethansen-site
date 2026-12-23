@@ -92,9 +92,10 @@ export async function saveBotPost(db, { id, version, title, body, slug, publish 
   if (row && newSlug !== row.slug) {
     const taken = await db.prepare(`SELECT 1 AS x FROM ${C.posts} WHERE ${C.slug} = ? AND ${C.id} <> ?`).bind(newSlug, id).first();
     if (taken) return conflict("This address is already used by another post.");
-    // would take over the redirect of another post that has been published
+    // would take over the redirect of another post of the SAME site that has been published (a redirect never crosses sites)
     const redirect = await db.prepare(
-      `SELECT 1 AS x FROM ${C.posts} WHERE ${C.srcSlug} = ? AND ${C.id} <> ? AND ${C.firstPublishedAt} IS NOT NULL`).bind(newSlug, id).first();
+      `SELECT 1 AS x FROM ${C.posts} WHERE ${C.srcSlug} = ? AND ${C.id} <> ? AND ${C.firstPublishedAt} IS NOT NULL
+         AND site = (SELECT site FROM ${C.posts} WHERE ${C.id} = ?)`).bind(newSlug, id, id).first();
     if (redirect) return conflict("This address is the source address of another published post. Choose another.");
   }
   const pubSql = publish ? `, ${C.status} = 'published', ${C.firstPublishedAt} = COALESCE(${C.firstPublishedAt}, ?), ${C.publishedAt} = ?` : "";

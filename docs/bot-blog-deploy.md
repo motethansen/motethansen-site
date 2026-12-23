@@ -59,6 +59,12 @@ Do these in order, after the steps above have been done for motethansen.com once
    needs a code change to use it: the Worker reads one set of `MOLBOT_S3_*` names today.
 3. **Merge, then deploy in this order:** the articles service first (`bash deploy.sh`; it applies migration `0007_bot_posts_site.sql`, an added column and
    an index, no row changes, and registers the second cron), then the vizneo.com site (VZ-026 in the vizneowebsite repo, which forwards `/blog`).
+   - The two deploys are minutes apart on purpose: until the second one the new Blog link on vizneo.com's `/writing` pages leads to a plain 404.
+   - `deploy.sh` applies the migration first and stops if it fails (`set -e`). Never deploy the Worker alone to a database without migration 0007:
+     every blog query on both sites reads `site`.
+   - **Do not roll the articles Worker back to a version from before this change once vizneo.com has posts.** The old code does not look at `site`:
+     it would show vizneo.com's published posts on motethansen.com, and its importer would treat them as missing from motethansen.com's feed and
+     unpublish them after three runs. If a rollback is ever needed, unpublish the vizneo posts in `/admin` first (or disable the vizneo cron).
 4. **Smoke check:** `python3 scripts/smoke_botblog.py <base-url> --vizneo-url <vizneo-url>` now expects vizneo.com's `/blog` to be
    200 HTML with the words "Written by AI", and an unknown `/blog/<slug>` to be 404.
 5. **Tell molbot** its publish check must follow redirects and look for `Written by AI` on the vizneo blog address of the post (`<vizneo-url>/blog/<slug>`) (section 12).

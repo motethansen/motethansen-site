@@ -34,7 +34,7 @@ const CRON_SITES = { "17 */6 * * *": "motethansen", "47 */6 * * *": "vizneo" };
 export default {
   // Cron triggers (wrangler.toml [triggers]): bot-blog ingest of one site's feed, docs/bot-blog.md section 9.
   async scheduled(event, env, ctx) {
-    const site = CRON_SITES[event?.cron] || "motethansen";
+    const site = Object.hasOwn(CRON_SITES, event?.cron ?? "") ? CRON_SITES[event.cron] : "motethansen";
     ctx.waitUntil(runIngest(env, Math.floor(Date.now() / 1000), { site }).catch(e => console.error("[botblog] ingest", site, e?.stack || e)));
   },
   async fetch(request, env) {
@@ -64,7 +64,8 @@ export async function route(request, env, deps = {}) {
   if (!ENABLED_SITES.includes(site)) return new Response("Not found", { status: 404 });
 
   // Bot blog: motethansen.com and vizneo.com, each with its own posts and theme. Any other host falls through to the generic 404 below.
-  const blogSite = BLOG_HOSTS[new URL(request.url).hostname];
+  const host = new URL(request.url).hostname;
+  const blogSite = Object.hasOwn(BLOG_HOSTS, host) ? BLOG_HOSTS[host] : undefined;
   if (blogSite) {
     const blog = await blogRoute(request, env, path, blogSite);
     if (blog) return blog;
