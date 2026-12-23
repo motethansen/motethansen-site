@@ -85,12 +85,18 @@ function snapshotOf(post) {
     excerpt: post.excerpt,
     body_markdown: post.body_markdown,
     citations: post.citations.map(c => ({ n: c.n, url: c.url, title: c.title ?? null })),
-    ai_label: post.ai_label,
+    ai_label: post.ai_label ?? '',   // an owner post (post.v2) has none; the column is NOT NULL
     disclaimer: post.disclaimer,
     author_label: post.author_label,
     image: img ? { path: img.path, alt: img.alt ?? null } : null,
     word_count: post.word_count,
     approved_at: post.approved_at ?? null,
+    // post.v2 only. Left out for post.v1 so the source hash of every stored v1 post stays the same.
+    ...(post.schema_version === 2 && post.authorship ? {
+      authorship_kind: post.authorship.kind,
+      author_name: post.authorship.name,
+      editor_label: typeof post.authorship.editor_label === 'string' ? post.authorship.editor_label : null,
+    } : {}),
   };
 }
 
@@ -121,7 +127,8 @@ export function pickSlugs(entries, rows, failures, cap = MAX_POSTS_PER_RUN) {
 const FREE = `(bot_posts.status = 'draft' AND bot_posts.owner_edited_at IS NULL AND bot_posts.first_published_at IS NULL)`;
 const OWNER_COLS = ['slug', 'title', 'summary', 'excerpt', 'body_md', 'citations', 'image_alt'];
 const SRC_COLS = ['src_schema_version', 'src_slug', 'src_title', 'src_summary', 'src_excerpt', 'src_body_md', 'src_citations', 'src_ai_label',
-  'src_disclaimer', 'src_author_label', 'src_image_path', 'src_image_alt', 'src_word_count', 'src_approved_at'];
+  'src_disclaimer', 'src_author_label', 'src_image_path', 'src_image_alt', 'src_word_count', 'src_approved_at',
+  'src_authorship_kind', 'src_author_name', 'src_editor_label'];
 
 // One upsert per changed post (section 5). The CASE expressions test the stored row at write time. The update branch also requires the
 // version that was read (0 for a new item, which no stored row has), so a row the owner or another run changed since is left alone and
@@ -132,6 +139,7 @@ function upsertStatement(db, s, slug, hash, expectedVersion, now) {
     src_body_md: s.body_markdown, src_citations: JSON.stringify(s.citations), src_ai_label: s.ai_label, src_disclaimer: s.disclaimer,
     src_author_label: s.author_label, src_image_path: s.image ? s.image.path : null, src_image_alt: s.image ? s.image.alt : null,
     src_word_count: s.word_count, src_approved_at: s.approved_at,
+    src_authorship_kind: s.authorship_kind ?? null, src_author_name: s.author_name ?? null, src_editor_label: s.editor_label ?? null,
     slug, title: s.title, summary: s.summary, excerpt: s.excerpt, body_md: s.body_markdown, citations: JSON.stringify(s.citations),
     image_alt: s.image ? s.image.alt : null,
     status: 'draft', owner_edited_at: null, source_hash: hash, version: 1, has_newer_source: 0, missing_runs: 0, withdrawn_at: null,
