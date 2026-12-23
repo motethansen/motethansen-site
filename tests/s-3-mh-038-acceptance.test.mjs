@@ -38,6 +38,8 @@ const EXISTING_MIGRATIONS = [
 // 0004 creates the bot tables; 0005 (MH-038 S-6) only adds two nullable columns to bot_failures.
 const BOT_MIGRATION = "0004_bot_blog.sql";
 const LATEST_MIGRATION = "0005_bot_failures_reason.sql";
+// 0006 (post.v2 authorship) only adds three nullable src_* columns to bot_posts; it is checked in s-3-bot-blog-migration.test.mjs.
+const AUTHORSHIP_MIGRATION = "0006_bot_posts_authorship.sql";
 
 function listMigrationFiles() {
   return readdirSync(MIGRATIONS_DIR)
@@ -47,7 +49,7 @@ function listMigrationFiles() {
 
 function getNewMigrations() {
   const all = listMigrationFiles();
-  return all.filter(f => !EXISTING_MIGRATIONS.includes(f) && f !== LATEST_MIGRATION);
+  return all.filter(f => !EXISTING_MIGRATIONS.includes(f) && f !== LATEST_MIGRATION && f !== AUTHORSHIP_MIGRATION);
 }
 
 function wrapSqlite(sqlite) {
@@ -181,9 +183,9 @@ test("AC1: exactly one new numbered migration file with no ALTER or DROP stateme
   assert.doesNotMatch(cleaned, /\bDROP\s+(TABLE|INDEX|TRIGGER|VIEW)\b/i, "migration must not DROP existing objects");
 });
 
-test("AC1: 0005 is the latest migration and only adds two nullable columns to bot_failures", () => {
+test("AC1: 0005 only adds two nullable columns to bot_failures", () => {
   const all = listMigrationFiles();
-  assert.equal(all[all.length - 1], LATEST_MIGRATION);
+  assert.ok(all.includes(LATEST_MIGRATION));
   assert.ok(all.includes(BOT_MIGRATION));
   const cleaned = stripSqlCommentsAndStrings(readFileSync(join(MIGRATIONS_DIR, LATEST_MIGRATION), "utf8"));
   assert.doesNotMatch(cleaned, /\bDROP\b/i);

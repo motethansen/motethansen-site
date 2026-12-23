@@ -1,4 +1,4 @@
-// Draft validator for molbot post.v1 (tests/fixtures/site-feed/post.v1.json, pinned in docs/bot-blog.md section 3).
+// Draft validator for molbot post.v1 and post.v2 (tests/fixtures/site-feed/post.v1.json, pinned in docs/bot-blog.md section 3).
 // Hand-written: no schema compiler, no dynamic code, no Node built-ins, no dependencies. Safe in a Worker.
 //
 // validateDraft(obj) -> { ok, errors: [{ code, path, message }] }. ok === (errors.length === 0).
@@ -11,7 +11,9 @@
 //   MISSING_REQUIRED_FIELD a `required` key is absent (approved_at excepted; title has its own code)
 //   MISSING_TITLE          `title` is absent or an empty string
 //   INVALID_TYPE           wrong JSON type (string, integer, array, object; image must be null or object)
-//   INVALID_CONST          schema_version is not 1
+//   INVALID_CONST          schema_version is not 1 or 2, or authorship.kind is not "bot" or "owner"
+//   BAD_AUTHORSHIP         post.v2 authorship rule broken: missing or wrong shape, name too long, an owner post that carries an
+//                          ai_label, or editor_label that is not a short string (docs/bot-blog.md section 3, post.v2)
 //   TOO_SHORT              minLength / minItems / ... violated (code points for strings)
 //   TOO_LONG               maxLength violated on title, summary, image.alt (code points)
 //   BELOW_MINIMUM          integer under its `minimum` (citation n, word_count: 1)
@@ -56,6 +58,7 @@ export const ERROR_CODES = Object.freeze({
   JAVASCRIPT_URL: "JAVASCRIPT_URL",
   OVERSIZE_BODY: "OVERSIZE_BODY",
   WRONG_SITE: "WRONG_SITE",
+  BAD_AUTHORSHIP: "BAD_AUTHORSHIP",
   VALIDATOR_ERROR: "VALIDATOR_ERROR",
 });
 
@@ -67,6 +70,9 @@ const REQUIRED = [
   "schema_version", "id", "slug", "title", "summary", "excerpt", "body_markdown", "citations",
   "ai_label", "disclaimer", "author_label", "image", "word_count", "approved_at",
 ];
+// post.v2 (molbot docs/post-contract.md): post.v1 plus authorship { kind: "bot" | "owner", name, editor_label? }. An owner post has no ai_label.
+export const MAX_AUTHOR_NAME = 80;
+export const MAX_EDITOR_LABEL = 120;
 
 const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const IMAGE_PATH_RE = /^images\/[a-z0-9-]+\.png$/;
@@ -137,14 +143,33 @@ function run(obj) {
     add(C.WRONG_SITE, "/site", `The post is not for ${SITE}.`);
   }
 
+  const v2 = obj.schema_version === 2;
+  const ownerPost = v2 && isObj(obj.authorship) && obj.authorship.kind === "owner";
   for (const k of REQUIRED) {
     if (has(obj, k)) continue;
     if (k === "approved_at") continue; // the one relaxation
+    if (k === "ai_label" && ownerPost) continue; // an owner post carries no AI label
     add(k === "title" ? C.MISSING_TITLE : C.MISSING_REQUIRED_FIELD, `/${k}`, `Missing required field "${k}".`);
   }
 
-  if (has(obj, "schema_version") && obj.schema_version !== 1) {
-    add(C.INVALID_CONST, "/schema_version", "schema_version must be 1.");
+  if (has(obj, "schema_version") && obj.schema_version !== 1 && obj.schema_version !== 2) {
+    add(C.INVALID_CONST, "/schema_version", "schema_version must be 1 or 2.");
+  }
+  if (v2) {
+    const a = obj.authorship;
+    if (!has(obj, "authorship")) add(C.BAD_AUTHORSHIP, "/authorship", "post.v2 needs an authorship object.");
+    else if (!isObj(a)) add(C.BAD_AUTHORSHIP, "/authorship", "authorship must be an object.");
+    else {
+      if (a.kind !== "bot" && a.kind !== "owner") add(C.INVALID_CONST, "/authorship/kind", 'authorship.kind must be "bot" or "owner".');
+      if (typeof a.name !== "string" || a.name.length === 0) add(C.BAD_AUTHORSHIP, "/authorship/name", "authorship.name must be a non-empty string.");
+      else if (a.name.length > MAX_AUTHOR_NAME && cpLen(a.name) > MAX_AUTHOR_NAME) add(C.BAD_AUTHORSHIP, "/authorship/name", `authorship.name is limited to ${MAX_AUTHOR_NAME} characters.`);
+      if (has(a, "editor_label") && a.editor_label !== null) {
+        if (typeof a.editor_label !== "string" || a.editor_label.length === 0 || (a.editor_label.length > MAX_EDITOR_LABEL && cpLen(a.editor_label) > MAX_EDITOR_LABEL)) {
+          add(C.BAD_AUTHORSHIP, "/authorship/editor_label", `editor_label must be a string of 1 to ${MAX_EDITOR_LABEL} characters.`);
+        }
+      }
+      if (a.kind === "owner" && has(obj, "ai_label") && obj.ai_label !== null) add(C.BAD_AUTHORSHIP, "/ai_label", "An owner post cannot carry an ai_label.");
+    }
   }
   if (has(obj, "id")) str(obj.id, "/id", { min: 1 });
 
@@ -197,7 +222,7 @@ function run(obj) {
     }
   }
 
-  if (has(obj, "ai_label")) str(obj.ai_label, "/ai_label", { min: 1 });
+  if (has(obj, "ai_label") && !(ownerPost && obj.ai_label === null)) str(obj.ai_label, "/ai_label", { min: 1 });
   if (has(obj, "disclaimer")) str(obj.disclaimer, "/disclaimer", { min: 1 });
   if (has(obj, "author_label")) str(obj.author_label, "/author_label", { min: 1 });
 

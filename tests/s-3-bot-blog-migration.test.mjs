@@ -166,9 +166,9 @@ function applyAll(db) {
   return ran;
 }
 
-test("S-6: 0005 is the latest migration; it adds two nullable columns to bot_failures and drops nothing", () => {
+test("S-6: 0005 adds two nullable columns to bot_failures and drops nothing", () => {
   const files = readdirSync(DIR).filter(f => f.endsWith(".sql")).sort();
-  assert.equal(files[files.length - 1], "0005_bot_failures_reason.sql");
+  assert.ok(files.includes("0005_bot_failures_reason.sql"));
   const db = new DatabaseSync(":memory:");
   const ran = applyAll(db);
   assert.deepEqual(ran, files);
@@ -179,6 +179,23 @@ test("S-6: 0005 is the latest migration; it adds two nullable columns to bot_fai
   }
   assert.deepEqual(Object.keys(cols), ["src_slug", "fail_count", "last_checked_at", "source_hash", "last_error"]);
   assert.doesNotMatch(read("0005_bot_failures_reason.sql").replace(/--.*$/gm, ""), /\bDROP\b/i);
+});
+
+test("post.v2: 0006 is the latest migration; it only adds three nullable src_* columns to bot_posts", () => {
+  const files = readdirSync(DIR).filter(f => f.endsWith(".sql")).sort();
+  assert.equal(files[files.length - 1], "0006_bot_posts_authorship.sql");
+  const db = new DatabaseSync(":memory:");
+  assert.deepEqual(applyAll(db), files);
+  const cols = Object.fromEntries(db.prepare("PRAGMA table_info(bot_posts)").all().map(c => [c.name, c]));
+  for (const n of ["src_authorship_kind", "src_author_name", "src_editor_label"]) {
+    assert.equal(cols[n].type, "TEXT");
+    assert.equal(cols[n].notnull, 0);
+  }
+  const sql = read("0006_bot_posts_authorship.sql").replace(/--.*$/gm, "");
+  assert.doesNotMatch(sql, /\bDROP\b/i);
+  const stmts = sql.split(";").map(x => x.trim()).filter(Boolean);
+  assert.equal(stmts.length, 3);
+  for (const st of stmts) assert.match(st, /^ALTER\s+TABLE\s+bot_posts\s+ADD\s+COLUMN\s+src_(authorship_kind|author_name|editor_label)\s+TEXT$/i);
 });
 
 test("S-6: applying all migrations a second time is a no-op", () => {

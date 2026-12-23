@@ -73,7 +73,29 @@ content type are not in the JSON, so ingest checks the PNG signature and the siz
 | Contract | Used for | Version field | sha256 of molbot's schema file |
 |---|---|---|---|
 | `post.v1` | Each post | `schema_version` = 1 | `0eb68370e33dc2fc3a44bdc3d07e450ee25ff8f9cd3474fe47a0cc3e481496b1` (`docs/schemas/post.v1.json`) |
+| `post.v2` | Each post | `schema_version` = 2 | molbot's `docs/post-contract.md` (post.v1 plus `authorship`; see "post.v2" below) |
 | `post-index.v1` | `index.json` | `schema_version` = 1 | `55227ccb06fb0f80580bb5feb84f46c68eafe25c5d199ad4d0114f60fa43b8ef` (`docs/schemas/post-index.v1.json`) |
+
+### post.v2 (author and editor)
+
+The importer accepts `schema_version` 1 and 2 (any other value is `INVALID_CONST`). A v2 post is a v1 post plus an `authorship` object:
+
+| Field | Rule |
+|---|---|
+| `authorship.kind` | `"bot"` or `"owner"` (required) |
+| `authorship.name` | non-empty string, at most 80 characters (required) |
+| `authorship.editor_label` | **optional**, a string of 1 to 120 characters, or null. Meant for owner posts that molbot edited, for example "Edited by molbot, an AI editor". |
+| `ai_label` | required for `bot`; for `owner` it must be absent or null (`BAD_AUTHORSHIP` otherwise) |
+
+A missing or malformed `authorship` on a v2 post fails the post (`BAD_AUTHORSHIP`). v1 posts are unchanged, and an `authorship` object on a v1 post is an
+unknown field and is dropped. The three values are stored in `src_authorship_kind`, `src_author_name` and `src_editor_label` (migration 0006, NULL for v1
+posts). They are only added to the source hash for v2 posts, so existing v1 hashes do not change.
+
+Rendering rule, on the post page (every field escaped):
+
+- `kind` bot (or any v1 post): the "Written by AI" chip and "molbot, an AI writer" (section 7), as before.
+- `kind` owner: the post's `author_label` (for example "Written by Test Owner") and **no AI chip**; when `editor_label` is present, a second quiet chip with it.
+  The disclaimer shown is the post's own `disclaimer`, not the bot wording.
 
 The site's validation differs from the pinned schemas in the ways below and no others. The contracts themselves are not changed.
 
@@ -111,7 +133,8 @@ The migration only adds; it changes no existing table. Times are `INTEGER` epoch
 | (a) | `src_slug` | TEXT NOT NULL |
 | (a) | `src_title`, `src_summary`, `src_excerpt`, `src_body_md` | TEXT NOT NULL |
 | (a) | `src_citations` | TEXT NOT NULL (JSON array) |
-| (a) | `src_ai_label`, `src_disclaimer`, `src_author_label` | TEXT NOT NULL |
+| (a) | `src_ai_label`, `src_disclaimer`, `src_author_label` | TEXT NOT NULL (`src_ai_label` is '' for a v2 owner post) |
+| (a) | `src_authorship_kind`, `src_author_name`, `src_editor_label` | TEXT NULL (post.v2 only; NULL for v1) |
 | (a) | `src_image_path`, `src_image_alt` | TEXT NULL |
 | (a) | `src_word_count` | INTEGER NOT NULL |
 | (a) | `src_approved_at` | TEXT NULL (NULL for a draft that has no `approved_at`) |
@@ -301,6 +324,8 @@ These strings are fixed. A post page shows all three, plus the post's title (the
 | Author label | "molbot, an AI writer" |
 
 The page uses these strings, not the feed's `ai_label`, `disclaimer` and `author_label`, which are kept in the snapshot only.
+Exception (post.v2, section 3): for a post whose `authorship.kind` is `owner`, the page shows the feed's `author_label`, its `disclaimer` and the optional
+`editor_label`, and no AI chip.
 "Reviewed" holds because only the owner publishes, and newer source text never replaces published text on its own.
 
 ## 8. Image storage

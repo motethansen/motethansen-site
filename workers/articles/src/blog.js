@@ -36,6 +36,7 @@ const CSS = `
 .bb-lede{margin-top:1.1rem;font-size:1.25rem;line-height:1.5;color:var(--color-text-muted);max-width:40rem}
 .bb-note{margin-top:1.4rem;display:flex;flex-wrap:wrap;align-items:center;gap:.6rem .8rem;font-size:.92rem;color:var(--color-text-soft)}
 .ai-label{display:inline-block;padding:.2rem .65rem;border-radius:999px;background:rgba(107,79,224,.1);color:var(--color-accent-hover);font-size:.82rem;font-weight:600;letter-spacing:.01em}
+.editor-label{display:inline-block;padding:.2rem .65rem;border-radius:999px;background:var(--color-bg-alt);color:var(--color-text-muted);font-size:.82rem;font-weight:600}
 .bb-empty{margin-top:1rem;padding:2.5rem;border:1px dashed var(--color-border-strong);border-radius:16px;max-width:34rem;font-size:1.05rem;color:var(--color-text-muted)}
 .bb-meta{font-size:.9rem;color:var(--color-text-soft);font-variant-numeric:tabular-nums}
 .bb-feature{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:2.5rem;align-items:center;padding-bottom:3.5rem}
@@ -286,6 +287,17 @@ async function servePost(env, rawSlug) {
   return moved ? redirect(slugHref(moved.slug)) : notFound();
 }
 
+// post.v2 rendering rule (molbot docs/post-contract.md): an owner post shows its author label and no AI badge, plus the optional editor
+// line when molbot sent one. Every other post (bot, v1) shows this site's own AI label and author label.
+function bylineHtml(p) {
+  const date = p.first_published_at ? `<time datetime="${new Date(p.first_published_at * 1000).toISOString()}">${esc(dateLong(p.first_published_at))}</time>` : "";
+  if (p.src_authorship_kind === "owner") {
+    const editor = p.src_editor_label ? `<span class="editor-label">${esc(p.src_editor_label)}</span>` : "";
+    return `<p class="article__meta bb-byline"><span class="author-label">${esc(p.src_author_label)}</span>${editor}${date}</p>`;
+  }
+  return `<p class="article__meta bb-byline"><span class="ai-label">${esc(AI_LABEL)}</span><span class="author-label">${esc(AUTHOR_LABEL)}</span>${date}</p>`;
+}
+
 function postPage(p, imageKey) {
   const url = `${ORIGIN}${slugHref(p.slug)}`;
   const m = imageKey && String(imageKey).match(/^bot-images\/([0-9a-f]{16})\/([0-9a-f]{64})\.png$/);
@@ -293,9 +305,9 @@ function postPage(p, imageKey) {
   const body = `<div class="bb-wrap"><article class="article bb-article">
     <a class="bb-back" href="/blog">← Bot blog</a>
     <h1 class="section__title">${esc(p.title)}</h1>
-    <p class="article__meta bb-byline"><span class="ai-label">${esc(AI_LABEL)}</span><span class="author-label">${esc(AUTHOR_LABEL)}</span>${p.first_published_at ? `<time datetime="${new Date(p.first_published_at * 1000).toISOString()}">${esc(dateLong(p.first_published_at))}</time>` : ""}</p>
+    ${bylineHtml(p)}
     ${cover}
-    <p class="disclaimer bb-disclaimer"><em>${esc(DISCLAIMER)}</em></p>
+    <p class="disclaimer bb-disclaimer"><em>${esc(p.src_authorship_kind === "owner" && p.src_disclaimer ? p.src_disclaimer : DISCLAIMER)}</em></p>
     <div class="article__body bb-prose">${renderMarkdown(p.body_md, { mode: "strict", imageUrlFor })}</div>
     ${sourcesHtml(p.citations)}
     <p class="bb-end"><a class="bb-back" href="/blog">← All posts</a></p>
