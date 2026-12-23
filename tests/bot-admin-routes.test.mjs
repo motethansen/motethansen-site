@@ -188,3 +188,19 @@ test("renamed address: the old (molbot) address redirects through the public rou
   assert.equal((await pub("/blog/my-address")).status, 404);
   assert.equal((await pub("/blog/molbot-address")).headers.get("location"), "/blog/third-address");
 });
+
+// Regression: the pages are plain HTML forms. With Referrer-Policy "no-referrer" a browser sends "Origin: null" on a same-origin form POST,
+// so the site's own same-origin check refused every Save and Publish ("Bad origin."). "same-origin" sends the real Origin and still leaks nothing.
+test("pages that carry forms let the browser send Origin on a same-origin POST", async () => {
+  const { env } = seed();
+  for (const path of ["/api/admin/bot-posts", "/api/admin/bot-posts/id000"]) {
+    const r = await get(env, path);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("referrer-policy"), "same-origin", path);
+  }
+  const r = await route(new Request("https://motethansen.com/api/admin/bot-posts/id000/publish", {
+    method: "POST", body: new URLSearchParams({ version: "1" }), headers: { origin: "null", cookie: await cookie() },
+  }), env);
+  assert.equal(r.status, 403); // a null origin is still refused
+  assert.equal(row(env, "id000").status, "draft");
+});
