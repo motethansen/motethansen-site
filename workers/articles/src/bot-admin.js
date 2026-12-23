@@ -14,7 +14,8 @@ import { renderMarkdown } from "./render.js";
 import { esc } from "./templates.js";
 
 const RESERVED = ["page", "_img"];
-const HOSTS = ["motethansen.com", "www.motethansen.com"];
+// Which site's posts a host manages. Any other host gets a 404, and a post of the other site is not found either.
+export const ADMIN_HOSTS = { "motethansen.com": "motethansen", "www.motethansen.com": "motethansen", "vizneo.com": "vizneo" };
 const HEADERS = {
   "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
@@ -31,30 +32,33 @@ const missing = () => page("<h1>Not found</h1>", 404);
 const when = s => (s ? new Date(s * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "never");
 
 export async function botAdminRoute(request, env, sub, now = Math.floor(Date.now() / 1000)) {
-  if (!HOSTS.includes(new URL(request.url).hostname)) return new Response("Not found", { status: 404, headers: HEADERS });
+  const site = ADMIN_HOSTS[new URL(request.url).hostname];
+  if (!site) return new Response("Not found", { status: 404, headers: HEADERS });
   const method = request.method;
   const url = new URL(request.url);
   if (sub === "bot-posts") {
     if (method !== "GET") return new Response("Method not allowed", { status: 405 });
-    return listView(env, url.searchParams.get("page"));
+    return listView(env, url.searchParams.get("page"), site);
   }
   const m = sub.match(/^bot-posts\/([^/]{1,64})(?:\/(failures|image|save|publish|unpublish|use-molbot|keep-mine))?$/);
   if (!m) return missing();
   const [, id, action] = m;
-  if (!action && method === "GET") return editorView(env, id);
-  if (action === "failures" && method === "GET") return failuresView(env, id);
-  if (action === "image" && method === "GET") return imageView(env, id, url.searchParams.get("src") === "1");
+  if (!action && method === "GET") return editorView(env, id, site);
+  if (action === "failures" && method === "GET") return failuresView(env, id, site);
+  if (action === "image" && method === "GET") return imageView(env, id, url.searchParams.get("src") === "1", site);
   if (!action || method !== "POST" || ["failures", "image"].includes(action)) return new Response("Method not allowed", { status: 405 });
-  return write(request, env, id, action, now);
+  return write(request, env, id, action, now, site);
 }
 
-const getPost = (env, id) => env.DB.prepare(`SELECT * FROM ${COLS.posts} WHERE ${COLS.id} = ?`).bind(id).first();
+const getPost = (env, id, site) => env.DB.prepare(`SELECT * FROM ${COLS.posts} WHERE ${COLS.id} = ? AND site = ?`).bind(id, site).first();
+// Failure records of a site other than motethansen are keyed "<site>/<source slug>" (migration 0007).
+const failKey = (site, slug) => (site === "motethansen" ? slug : `${site}/${slug}`);
 const getImage = (env, id) => env.DB.prepare(`SELECT * FROM ${COLS.images} WHERE ${COLS.id} = ?`).bind(id).first();
 
-async function listView(env, raw) {
+async function listView(env, raw, site) {
   const n = raw === null ? 1 : parsePageParam(raw);
   if (n === null) return missing();
-  const r = await listBotPosts(env.DB, { page: n, pageSize: ADMIN_PAGE_SIZE });
+  const r = await listBotPosts(env.DB, { page: n, pageSize: ADMIN_PAGE_SIZE, site });
   if (n > 1 && !r.rows.length) return missing();
   const pager = computePager({ page: n, rows: r.hasOlder ? ADMIN_PAGE_SIZE + 1 : r.rows.length, pageSize: ADMIN_PAGE_SIZE });
   const href = p => (p === 1 ? BASE : `${BASE}?page=${p}`);
@@ -68,17 +72,17 @@ async function listView(env, raw) {
     : "<p>No bot posts yet.</p>"}${nav ? `<nav>${nav}</nav>` : ""}`);
 }
 
-async function failuresView(env, id) {
-  const p = await getPost(env, id);
+async function failuresView(env, id, site) {
+  const p = await getPost(env, id, site);
   if (!p) return missing();
-  const f = await env.DB.prepare(`SELECT fail_count, last_checked_at FROM ${COLS.failures} WHERE ${COLS.srcSlug} = ?`).bind(p[COLS.srcSlug]).first();
+  const f = await env.DB.prepare(`SELECT fail_count, last_checked_at FROM ${COLS.failures} WHERE ${COLS.srcSlug} = ?`).bind(failKey(site, p[COLS.srcSlug])).first();
   return page(`<h1>Failures: ${esc(p.title)}</h1>${f
     ? `<p>Molbot's post <code>${esc(p[COLS.srcSlug])}</code> failed to import ${f.fail_count} time${f.fail_count === 1 ? "" : "s"}; last tried ${esc(when(f.last_checked_at))}.</p>`
     : "<p>No failures are recorded for this post.</p>"}<p><a href="${BASE}/${esc(id)}">Back to the post</a></p>`);
 }
 
-async function imageView(env, id, src) {
-  const img = await getImage(env, id);
+async function imageView(env, id, src, site) {
+  const img = (await getPost(env, id, site)) ? await getImage(env, id) : null;
   const key = img && (src ? img[COLS.srcImageKey] : img[COLS.imageKey]);
   // only keys under the bot prefix, read from the bound bucket, only for the signed-in owner
   if (!key || !String(key).startsWith(BOT_IMAGE_PREFIX)) return new Response("Not found", { status: 404, headers: HEADERS });
@@ -89,8 +93,8 @@ async function imageView(env, id, src) {
   return new Response(obj.body, { headers: { ...HEADERS, "Content-Type": type } });
 }
 
-async function editorView(env, id, { message = "", mine = null, status = 200, formVersion = null } = {}) {
-  const p = await getPost(env, id);
+async function editorView(env, id, site, { message = "", mine = null, status = 200, formVersion = null } = {}) {
+  const p = await getPost(env, id, site);
   if (!p) return missing();
   const img = await getImage(env, id);
   const hidden = `<input type="hidden" name="version" value="${formVersion ?? p.version}">`;
@@ -124,15 +128,15 @@ async function editorView(env, id, { message = "", mine = null, status = 200, fo
     ${preview}${compare}${lost}`, status);
 }
 
-async function write(request, env, id, action, now) {
+async function write(request, env, id, action, now, site) {
   let f;
   try { f = await request.formData(); } catch { return page("<h1>Bad request</h1>", 400); }
   const text = k => (typeof f.get(k) === "string" ? f.get(k) : "");
   const version = Number(text("version"));
-  const post = await getPost(env, id);
+  const post = await getPost(env, id, site);
   if (!post) return missing();
   const back = () => new Response(null, { status: 303, headers: { Location: `${BASE}/${id}`, ...HEADERS } });
-  const stale = (r, mine) => editorView(env, id, { message: r.message, mine, status: r.status, formVersion: version });
+  const stale = (r, mine) => editorView(env, id, site, { message: r.message, mine, status: r.status, formVersion: version });
 
   if (action === "unpublish") {
     await setPublished(env.DB, { id, published: false }, now);
@@ -143,7 +147,7 @@ async function write(request, env, id, action, now) {
   if (action === "save" || action === "publish") {
     const mine = { title: text("title"), slug: text("slug"), body: text("body") };
     const v = validateBotPostSave(mine, { slug: post[COLS.slug] }, { reserved: RESERVED });
-    if (!v.ok) return editorView(env, id, { message: v.errors.join(" "), mine, status: 400, formVersion: version });
+    if (!v.ok) return editorView(env, id, site, { message: v.errors.join(" "), mine, status: 400, formVersion: version });
     const r = await saveBotPost(env.DB, { id, version, title: mine.title.trim(), body: mine.body, slug: mine.slug, publish: action === "publish" }, now);
     return r.ok ? back() : stale(r, mine);
   }

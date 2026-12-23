@@ -6,9 +6,10 @@ workers_dev = false
 # Leave variables set in the Cloudflare dashboard (the MOLBOT_S3_* values) alone on deploy; they are kept out of this public repo.
 keep_vars = true
 
-# Bot-blog ingest (docs/bot-blog.md section 9): every 6 hours, UTC.
+# Bot-blog ingest (docs/bot-blog.md section 9): every 6 hours, UTC, one run per site (index.js CRON_SITES):
+# minute 17 reads motethansen.com's feed, minute 47 reads vizneo.com's.
 [triggers]
-crons = ["17 */6 * * *"]
+crons = ["17 */6 * * *", "47 */6 * * *"]
 
 [[d1_databases]]
 migrations_dir = "migrations"

@@ -4,7 +4,7 @@ Status: implemented (stories S-1 to S-8). Deployment steps: `docs/bot-blog-deplo
 
 ## 1. Purpose and scope
 
-A blog of posts drafted by molbot (an AI bot), reviewed and published by the site owner, on **motethansen.com only**.
+A blog of posts drafted by molbot (an AI bot), reviewed and published by the site owner, on **motethansen.com and vizneo.com** (section 14: vizneo.com was added by VZ-026; everything below applies to both unless it says otherwise).
 
 Deploying: see `docs/bot-blog-deploy.md` (owner steps, in order).
 
@@ -12,8 +12,8 @@ The format is **one weekly digest post**, so expect about 52 new posts a year: 1
 still required to work at 1000 or more (section 11), for example if the frequency rises or older posts are loaded.
 
 The articles Worker serves both motethansen.com and vizneo.com and tells them apart by request host. Bot-post pages, lists and images are
-served only when the host is motethansen.com; any other host gets a 404. The check must name the host explicitly: the existing `siteOf`
-helper falls back to `motethansen` for every host it does not recognise.
+served only for the hosts named in `BLOG_HOSTS` (`index.js`); any other host gets a 404. The check must name the host explicitly: the existing
+`siteOf` helper falls back to `motethansen` for every host it does not recognise.
 
 Pages are `/blog` and `/blog/<slug>` (lists: section 10), with a real 404 for unknown slugs.
 
@@ -487,7 +487,7 @@ reuses a slug, another published post can satisfy it.
 - Changing molbot (section 12 records what it needs) or the `post.v1` contract.
 - Writing to or deleting from molbot's object store (the feed).
 - Search.
-- Bot posts on vizneo.com.
+- (Bot posts on vizneo.com were out of scope here; VZ-026 adds them, see section 14.)
 - Mixing bot posts into `/writing`, its RSS or its JSON.
 - Automatic publishing.
 - Changes to the existing `articles` table.
@@ -503,3 +503,26 @@ The title and address question is decided (sections 4 and 12).
    Python package when this was written.
 2. **Confirm `id` is stable across revisions.** This design assumes so; the contract does not say. If a revision got a new `id` under the same
    slug, the published post would be withdrawn and the revision would wait as a new draft.
+
+## 14. vizneo.com (VZ-026)
+
+The same service, tables, admin and rules, with these differences. Nothing here changes how motethansen.com behaves.
+
+| | motethansen.com | vizneo.com |
+|---|---|---|
+| Feed prefix (`feed.js` `FEED_HOSTS`) | `molbot/exports/sites/motethansen.com/` | `molbot/exports/sites/vizneo.com/` |
+| Cron (`index.js` `CRON_SITES`) | `17 */6 * * *` | `47 */6 * * *` (its own run, so its request budget is the whole of section 9) |
+| `bot_posts.site` (migration 0007) | `motethansen` (default, so every existing row) | `vizneo` |
+| Theme (`blog.js` `THEMES`) | motethansen's header, footer, fonts, colours | vizneo's header (with a Blog link), footer, Fraunces and DM Sans, ink/paper/navy, its own wording |
+| CSP | script-free, no font hosts | script-free; styles also from the Google Fonts stylesheet host and fonts from its font host |
+| Admin | `/admin` on motethansen.com lists and edits motethansen posts | `/admin` on vizneo.com lists and edits vizneo posts; a post of the other site is 404 there |
+
+- **Isolation.** Every public read and every admin read names the site, so a post, a redirect or an image of one site is 404 on the other. The importer
+  reads and withdraws only its own site's rows; the failure list, the queue and the withdrawal guard never see the other site's posts.
+- **What stays shared.** `molbot_id` and `slug` are unique across both sites (a table rebuild would be needed to change `slug`, and the migration is additive).
+  A new post whose slug or id another post holds, on either site, is refused and recorded (`slug_taken`, `id_other_site`) and the rest of the feed goes on.
+- **Failure records.** `bot_failures` is not changed. A vizneo record is keyed `vizneo/<slug>`; a slug has no `/`, so it cannot meet a motethansen record.
+- **Wording that must not change.** The list and every post page of both sites carry the words `Written by AI` (for a bot post, and the list's note).
+  molbot's liveness check looks for exactly that text. An owner post (post.v2) shows the feed's author label and no AI chip, as in section 3.
+- **Reading column.** `--measure` is 40rem on vizneo.com (42rem on motethansen.com).
+- Not done here: nothing writes to the feed, and nothing on vizneo.com publishes without the owner pressing Publish.

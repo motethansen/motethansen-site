@@ -144,13 +144,13 @@ test("image route", async () => {
     `/blog/_img/${P}/${"f".repeat(64)}.png`, "/blog/_img/../admin", `/blog/_img/%2e%2e/${SHA}.png`, `/blog/_img/${P}/..%2f${SHA}.png`]) await expect404(env, p);
 });
 
-test("vizneo.com host is byte-identical to an unknown path", async () => {
+test("a host that has no blog is byte-identical to an unknown path", async () => {
   const { env, add, img } = seed(3); add("p1", "x", "published"); img("p1", KEY, "published");
   await env.MEDIA.put(KEY, new Uint8Array([1]), { httpMetadata: { contentType: "image/png" } });
-  const base = await get(env, "/no-such-path-xyz", "vizneo.com");
+  const base = await get(env, "/no-such-path-xyz", "example.test");
   const baseText = await base.text();
   for (const p of ["/blog", "/blog/x", "/blog/page/2", `/blog/_img/${P}/${SHA}.png`]) {
-    const r = await get(env, p, "vizneo.com");
+    const r = await get(env, p, "example.test");
     assert.equal(r.status, base.status, p);
     assert.equal(r.headers.get("content-type"), base.headers.get("content-type"), p);
     assert.equal(await r.text(), baseText, p);

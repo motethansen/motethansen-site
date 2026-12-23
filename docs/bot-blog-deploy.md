@@ -9,7 +9,7 @@ Owner-only steps to take the bot blog live (design: `docs/bot-blog.md`). Run the
 
 ## Schedule
 
-- The cron trigger (every 6 hours, `17 */6 * * *` UTC) is declared in `workers/articles/wrangler.toml`; `bash deploy.sh` registers it through `wrangler deploy`.
+- The cron triggers (every 6 hours, UTC: `17 */6 * * *` for motethansen.com and `47 */6 * * *` for vizneo.com) are declared in `workers/articles/wrangler.toml`; `bash deploy.sh` registers it through `wrangler deploy`.
 - The first import runs within about 6 hours of the deploy. Drafts then appear in `/admin`. **Nothing is public until you publish it.**
 
 ## Steps
@@ -48,3 +48,18 @@ Owner-only steps to take the bot blog live (design: `docs/bot-blog.md`). Run the
    redirects. It exits non-zero on any mismatch.
 8. **Publish the first post.** Wait for the first import (up to about 6 hours), sign in to `/admin`, open the draft, review it, and press
    Publish. Then re-run the `/blog` and `/blog/<slug>` checks: `/blog/<slug>` should now be 200 `text/html`.
+
+## vizneo.com (VZ-026): extra owner steps
+
+Do these in order, after the steps above have been done for motethansen.com once (the secrets, variables and R2 checks are shared).
+
+1. **Make sure molbot publishes a feed for vizneo.com** under its own prefix, `molbot/exports/sites/vizneo.com/` (`index.json`, `posts/`, `images/`),
+   with posts that carry no `site` field or `"site": "vizneo.com"`. Until it exists the 47-minute run logs "listing not complete" and changes nothing.
+2. **Widen the read-only object-store key** (or make a second one) so it can also read that prefix and nothing else. If you make a second key, the Worker
+   needs a code change to use it: the Worker reads one set of `MOLBOT_S3_*` names today.
+3. **Merge, then deploy in this order:** the articles service first (`bash deploy.sh`; it applies migration `0007_bot_posts_site.sql`, an added column and
+   an index, no row changes, and registers the second cron), then the vizneo.com site (VZ-026 in the vizneowebsite repo, which forwards `/blog`).
+4. **Smoke check:** `python3 scripts/smoke_botblog.py <base-url> --vizneo-url <vizneo-url>` now expects vizneo.com's `/blog` to be
+   200 HTML with the words "Written by AI", and an unknown `/blog/<slug>` to be 404.
+5. **Tell molbot** its publish check must follow redirects and look for `Written by AI` on the vizneo blog address of the post (`<vizneo-url>/blog/<slug>`) (section 12).
+6. **Publish the first post** from the vizneo site's `/admin/` (Bot posts), the same way as step 8 below.

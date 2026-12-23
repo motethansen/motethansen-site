@@ -98,11 +98,11 @@ test("image route serves only the live image of a published post", async () => {
   assert.equal((await get(env, `/blog/_img/${POST}/${SHA}.png`)).status, 404);
 });
 
-test("vizneo.com does not get the blog routes", async () => {
+test("a host that has no blog does not get the blog routes", async () => {
   const { env, add } = seed(0); add("p1", "hello-post", "published");
-  const viz = await get(env, "/blog/hello-post", "vizneo.com");
-  const other = await get(env, "/nothing-here", "vizneo.com");
+  const viz = await get(env, "/blog/hello-post", "example.test");
+  const other = await get(env, "/nothing-here", "example.test");
   assert.equal(viz.status, 404); assert.equal(await viz.text(), await other.text());
   assert.equal(viz.headers.get("content-type"), other.headers.get("content-type"));
-  assert.equal((await get(env, "/blog", "vizneo.com")).status, 404);
+  assert.equal((await get(env, "/blog", "example.test")).status, 404);
 });

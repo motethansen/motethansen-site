@@ -183,12 +183,16 @@ export async function useMolbotVersion(db, bucket, { id, version }, now, log = (
 }
 
 // Admin list: 20 per page, newest first, one extra row says whether an older page exists (no COUNT, section 10).
-export async function listBotPosts(db, { page = 1, pageSize = ADMIN_PAGE_SIZE } = {}) {
+// `site` limits the list to one site's posts (the admin of vizneo.com sees only vizneo.com's). A failure record of a site other than
+// motethansen is keyed '<site>/<source slug>' (migration 0007).
+export async function listBotPosts(db, { page = 1, pageSize = ADMIN_PAGE_SIZE, site = null } = {}) {
   const p = Math.max(1, Math.floor(Number(page)) || 1);
   const size = Math.max(1, Math.floor(Number(pageSize)) || ADMIN_PAGE_SIZE);
   const { results } = await db.prepare(`SELECT p.${C.id} AS id, p.${C.slug} AS slug, p.${C.title} AS title, p.${C.status} AS status,
       p.${C.newer} AS has_newer_source, (p.withdrawn_at IS NOT NULL) AS withdrawn,
-      COALESCE((SELECT f.fail_count FROM ${C.failures} f WHERE f.${C.srcSlug} = p.${C.srcSlug}), 0) AS fail_count
-    FROM ${C.posts} p ORDER BY p.${C.createdAt} DESC, p.${C.id} DESC LIMIT ? OFFSET ?`).bind(size + 1, (p - 1) * size).all();
+      COALESCE((SELECT f.fail_count FROM ${C.failures} f WHERE f.${C.srcSlug} =
+        CASE WHEN p.site = 'motethansen' THEN p.${C.srcSlug} ELSE p.site || '/' || p.${C.srcSlug} END), 0) AS fail_count
+    FROM ${C.posts} p ${site ? 'WHERE p.site = ?' : ''} ORDER BY p.${C.createdAt} DESC, p.${C.id} DESC LIMIT ? OFFSET ?`)
+    .bind(...(site ? [site] : []), size + 1, (p - 1) * size).all();
   return { rows: results.slice(0, size), page: p, pageSize: size, hasOlder: results.length > size, hasNewer: p > 1 };
 }

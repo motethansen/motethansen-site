@@ -43,6 +43,8 @@ vizneowebsite Worker. It tells sites apart by the request's host (`siteOf`), so 
 - **Safety:** raw HTML in Markdown is escaped; unsafe URLs dropped; images only from `/media/` or https. Sign-in: Worker secrets
   `ADMIN_USER`, `ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`, HMAC cookie 12 h, 5 failures / 15 min lockout per IP, same-origin check on
   writes, strict CSP on `/admin`. Pages itself holds no admin secrets. Credentials file on the MacBook: `~/.config/motethansen/admin-credentials`.
+- **Bot blog:** `/blog` is served for both sites (host -> site in `index.js` `BLOG_HOSTS`; theme and wording per site in `blog.js` `THEMES`;
+  posts carry `bot_posts.site`; one ingest cron per site). Design and the vizneo.com differences: `docs/bot-blog.md` section 14.
 - **Sites:** `ENABLED_SITES` / `SITES` / `EXTERNAL_SOURCES` in `src/sites.js`; page chrome per site in `src/layouts.js`.
   motethansen.com keeps its static `/writing/` archive page; vizneo.com's `/writing/` is rendered by the service.
 - **Linked-out entries** (Substack, legacy LinkedIn): rows with `external_url`/`source`/`platform`; listed on the sites their source is

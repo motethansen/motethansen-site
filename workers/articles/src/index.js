@@ -25,10 +25,17 @@ const html = (body, status = 200, extra = {}) => new Response(body, {
   status, headers: { "Content-Type": "text/html; charset=utf-8", ...extra },
 });
 
+// Bot blog: the hosts that have one, and which site's posts each shows. siteOf() falls back to motethansen for every host it does not
+// recognise, so the blog names its hosts explicitly: any other host never reaches the blog.
+const BLOG_HOSTS = { "motethansen.com": "motethansen", "www.motethansen.com": "motethansen", "vizneo.com": "vizneo" };
+// One cron per site, so each site's ingest run has the whole request budget (docs/bot-blog.md section 9). Any other cron means motethansen.
+const CRON_SITES = { "17 */6 * * *": "motethansen", "47 */6 * * *": "vizneo" };
+
 export default {
-  // Cron trigger (wrangler.toml [triggers]): bot-blog ingest, docs/bot-blog.md section 9.
+  // Cron triggers (wrangler.toml [triggers]): bot-blog ingest of one site's feed, docs/bot-blog.md section 9.
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runIngest(env, Math.floor(Date.now() / 1000)).catch(e => console.error("[botblog] ingest", e?.stack || e)));
+    const site = CRON_SITES[event?.cron] || "motethansen";
+    ctx.waitUntil(runIngest(env, Math.floor(Date.now() / 1000), { site }).catch(e => console.error("[botblog] ingest", site, e?.stack || e)));
   },
   async fetch(request, env) {
     try {
@@ -56,9 +63,10 @@ export async function route(request, env, deps = {}) {
   const site = siteOf(request);
   if (!ENABLED_SITES.includes(site)) return new Response("Not found", { status: 404 });
 
-  // Bot blog: motethansen.com only. Any other host (vizneo.com included) falls through to the generic 404 below.
-  if (site === "motethansen" && ["motethansen.com", "www.motethansen.com"].includes(new URL(request.url).hostname)) {
-    const blog = await blogRoute(request, env, path);
+  // Bot blog: motethansen.com and vizneo.com, each with its own posts and theme. Any other host falls through to the generic 404 below.
+  const blogSite = BLOG_HOSTS[new URL(request.url).hostname];
+  if (blogSite) {
+    const blog = await blogRoute(request, env, path, blogSite);
     if (blog) return blog;
   }
 

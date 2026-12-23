@@ -1,30 +1,34 @@
 /**
  * Public bot blog (docs/bot-blog.md): /blog, /blog/page/<n>, /blog/_img/<post>/<sha256>.png and /blog/<slug>.
- * Only reached for the motethansen.com host (index.js checks it). Every response, 404s included, carries the same
- * script-free CSP. Only rows with status = 'published' are ever read, so drafts and unpublished posts are 404.
+ * Served for motethansen.com and vizneo.com (index.js maps the host to a site; any other host never gets here). Each site has a theme
+ * (THEMES): its own header, footer, fonts, colours and wording. Rows are always read for ONE site, so a post of the other site is 404.
+ * Every response, 404s included, carries a script-free CSP. Only rows with status = 'published' are ever read, so drafts and
+ * unpublished posts are 404.
  */
 import { PAGE_SIZE, parsePageParam, computePager, decidePageAction, renderPagerHtml } from "../../../src/lib/pager.js";
 import { renderMarkdown } from "./render.js";
 import { esc } from "./templates.js";
+import { LAYOUTS, vizneoHeader, vizneoFooter } from "./layouts.js";
 
 export const AI_LABEL = "Written by AI";
 export const AUTHOR_LABEL = "molbot, an AI writer";
 export const DISCLAIMER = "This post was drafted by an AI bot and reviewed by the site owner before publishing. It is context, not investment advice.";
+export const BLOG_SITES = ["motethansen", "vizneo"];
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RESERVED = new Set(["page", "_img"]);
 const IMG_RE = /^\/blog\/_img\/([0-9a-f]{16})\/([0-9a-f]{64})\.png$/;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-const ORIGIN = "https://motethansen.com";
 const CACHE = "public, max-age=60, s-maxage=120";
 
-const CSP = "default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-const SAFE = { "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" };
+// No script-src: nothing on a blog page can run script. The default CSP is motethansen.com's; vizneo.com also needs its web fonts.
+const cspFor = extra => `default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'${extra.style || ""}; ${extra.font ? `font-src ${extra.font}; ` : ""}frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+const safeFor = extra => ({ "Content-Security-Policy": cspFor(extra), "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
 
-const html = (body, status = 200, extra = {}) => new Response(body, {
-  status, headers: { "Content-Type": "text/html; charset=utf-8", ...SAFE, ...extra },
+const html = (t, body, status = 200, extra = {}) => new Response(body, {
+  status, headers: { "Content-Type": "text/html; charset=utf-8", ...t.safe, ...extra },
 });
-const redirect = (path, status = 301) => new Response(null, { status, headers: { Location: path, "Cache-Control": CACHE, ...SAFE } });
+const redirect = (t, path, status = 301) => new Response(null, { status, headers: { Location: path, "Cache-Control": CACHE, ...t.safe } });
 const dateLong = s => new Date(s * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 const CSS = `
@@ -97,7 +101,9 @@ const CSS = `
 @media (prefers-reduced-motion:reduce){.bb *{transition:none!important}.bb-media:hover img{transform:none}}
 `;
 
-const NAV = `<a class="skip-link" href="#main">Skip to content</a>
+// ---- Themes. Everything that differs between the sites lives here: chrome, fonts and colours, wording and the CSP allowance. ----
+
+const motethansenNav = `<a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <nav class="nav" aria-label="Primary">
       <a class="nav__brand" href="/">
@@ -116,7 +122,7 @@ const NAV = `<a class="skip-link" href="#main">Skip to content</a>
     </nav>
   </header>`;
 
-const FOOTER = `<footer class="site-footer">
+const motethansenFooter = `<footer class="site-footer">
     <div class="container site-footer__inner">
       <p class="site-footer__copy">
         <img class="site-footer__mark" src="/assets/img/logo-smartcity.png" alt="" width="512" height="512" loading="lazy" decoding="async">
@@ -132,7 +138,70 @@ const FOOTER = `<footer class="site-footer">
     </div>
   </footer>`;
 
-function shell({ title, description, canonical, body }) {
+// vizneo.com: its own fonts (Fraunces for headings, DM Sans for text) and palette (ink, paper, navy), the same header and footer as the
+// site's other server-rendered pages (layouts.js), and wording in its own voice. The AI label is the same words on both sites, because
+// the checker that confirms a post is live looks for exactly "Written by AI".
+const vizneoCss = `
+.bb{--serif:"Fraunces","Source Serif Pro",Georgia,serif;--measure:40rem;--max-width:1120px;--gutter:clamp(1.25rem,3vw,2rem);
+  --color-navy:#0b2547;--color-text:#0b1220;--color-text-muted:#4b5563;--color-text-soft:#6b7280;--color-accent:#0b2547;--color-accent-hover:#061833;
+  --color-bg-alt:#f3f1ea;--color-border:#e6e2d6;--color-border-strong:#d4cfbf;--shadow-card:0 14px 34px -18px rgba(11,37,71,.35);--font-sans:"DM Sans",system-ui,sans-serif}
+.bb h1,.bb h2{margin-bottom:0}
+.bb-hero h1{font-family:var(--serif);font-weight:600;letter-spacing:-.025em;line-height:1.05}
+.bb-hero{padding-top:3rem}
+.ai-label{background:rgba(11,37,71,.08);color:var(--color-navy)}
+.bb-read{color:#fff!important}
+.bb-prose a,.sources a{color:var(--color-navy)}
+.bb-prose a:hover,.sources a:hover{color:var(--color-accent-hover)}
+.bb-prose{font-size:1.15rem}
+.pager a:hover{border-color:var(--color-navy);color:var(--color-navy)}
+.bb :focus-visible{outline-color:#2563eb}
+.vh nav a[aria-current]{color:var(--navy);font-weight:600}
+`;
+
+const THEMES = {
+  motethansen: {
+    origin: "https://motethansen.com",
+    name: "Michael Motet Hansen",
+    safe: safeFor({}),
+    head: `<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">`,
+    css: CSS,
+    nav: motethansenNav,
+    footer: () => motethansenFooter,
+    heading: "Bot blog",
+    title: "Bot blog",
+    lede: "Posts drafted by an AI bot and reviewed by the site owner.",
+    note: "Nothing goes up until the site owner has read it.",
+    empty: "No posts have been published yet.",
+    read: "Read the post",
+    back: "← Bot blog",
+    notFoundText: 'That page does not exist. <a href="/blog">Back to the bot blog</a>',
+    authorLabel: AUTHOR_LABEL,
+    disclaimer: DISCLAIMER,
+  },
+  vizneo: {
+    origin: "https://vizneo.com",
+    name: "Vizneo",
+    safe: safeFor({ style: " https://fonts.googleapis.com", font: "https://fonts.gstatic.com" }),
+    head: LAYOUTS.vizneo.headExtra,
+    css: CSS + vizneoCss,
+    nav: vizneoHeader("blog"),
+    footer: year => vizneoFooter(year),
+    heading: "Blog",
+    title: "Blog",
+    lede: "Short posts written by an AI, then read and published by the owner of this site.",
+    note: "Nothing goes up until the owner has read it and chosen to publish it.",
+    empty: "No posts yet. When the first one is published, you will find it here.",
+    read: "Read post",
+    back: "← Blog",
+    notFoundText: 'That page does not exist. <a href="/blog">Back to the blog</a>',
+    authorLabel: "an AI writer",
+    disclaimer: "This post was written by an AI and read by the site owner before it was published. It is general information, not advice.",
+  },
+};
+export const themeOf = site => THEMES[site] || null;
+
+function shell(t, { title, description, canonical, body }) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -141,23 +210,22 @@ function shell({ title, description, canonical, body }) {
   <title>${esc(title)}</title>
   <meta name="description" content="${esc(description)}">
   ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : '<meta name="robots" content="noindex">'}
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css">
-  <style>${CSS}</style>
+  ${t.head}
+  <style>${t.css}</style>
 </head>
 <body>
-  ${NAV}
+  ${t.nav}
   <main id="main" class="bb">
   ${body}
   </main>
-  ${FOOTER}
+  ${t.footer(new Date().getUTCFullYear())}
 </body>
 </html>`;
 }
 
-export const notFound = () => html(shell({
-  title: "Not found — Michael Motet Hansen", description: "Not found.",
-  body: `<div class="bb-wrap"><div class="bb-hero"><h1>Not found</h1><p class="bb-lede">That page does not exist. <a href="/blog">Back to the bot blog</a></p></div></div>`,
+export const notFound = (t = THEMES.motethansen) => html(t, shell(t, {
+  title: `Not found — ${t.name}`, description: "Not found.",
+  body: `<div class="bb-wrap"><div class="bb-hero"><h1>Not found</h1><p class="bb-lede">${t.notFoundText}</p></div></div>`,
 }), 404, { "Cache-Control": CACHE });
 
 const slugHref = slug => `/blog/${slug}`;
@@ -169,7 +237,7 @@ const thumbUrl = key => {
 const when = r => (r.first_published_at
   ? `<time class="bb-meta" datetime="${new Date(r.first_published_at * 1000).toISOString()}">${esc(dateLong(r.first_published_at))}</time>` : "");
 
-function featureHtml(r) {
+function featureHtml(t, r) {
   const img = thumbUrl(r.image_key);
   const href = esc(slugHref(r.slug));
   return `<article class="bb-feature${img ? "" : " bb-feature--plain"}" data-post>
@@ -178,7 +246,7 @@ function featureHtml(r) {
         ${when(r)}
         <h2 class="bb-feature__title"><a href="${href}">${esc(r.title)}</a></h2>
         ${r.summary ? `<p class="bb-summary">${esc(r.summary)}</p>` : ""}
-        <a class="bb-read" href="${href}">Read the post</a>
+        <a class="bb-read" href="${href}">${esc(t.read)}</a>
       </div>
     </article>`;
 }
@@ -195,63 +263,65 @@ function itemHtml(r) {
     </li>`;
 }
 
-async function listPage(env, pager, rows, basePath) {
+async function listPage(t, pager, rows, basePath) {
   const featured = pager.page === 1 && rows.length ? rows[0] : null;
   const rest = featured ? rows.slice(1) : rows;
   const body = `<div class="bb-wrap">
     <header class="bb-hero">
-      <h1>Bot blog</h1>
-      <p class="bb-lede">Posts drafted by an AI bot and reviewed by the site owner.</p>
-      <p class="bb-note"><span class="ai-label">${esc(AI_LABEL)}</span><span>Nothing goes up until the site owner has read it.</span></p>
+      <h1>${esc(t.heading)}</h1>
+      <p class="bb-lede">${esc(t.lede)}</p>
+      <p class="bb-note"><span class="ai-label">${esc(AI_LABEL)}</span><span>${esc(t.note)}</span></p>
     </header>
-    ${rows.length ? `${featured ? featureHtml(featured) : ""}
+    ${rows.length ? `${featured ? featureHtml(t, featured) : ""}
     ${rest.length ? `${featured ? '<h2 class="bb-earlier">Earlier posts</h2>' : ""}<ol class="bb-list">${rest.map(itemHtml).join("")}</ol>` : ""}
-    ${renderPagerHtml({ pager, basePath, escapeHtml: esc })}` : '<p class="bb-empty">No posts have been published yet.</p>'}
+    ${renderPagerHtml({ pager, basePath, escapeHtml: esc })}` : `<p class="bb-empty">${esc(t.empty)}</p>`}
   </div>`;
-  const canonical = pager.page === 1 ? `${ORIGIN}/blog` : `${ORIGIN}/blog/page/${pager.page}`;
-  return html(shell({ title: "Bot blog — Michael Motet Hansen", description: "Posts drafted by an AI bot and reviewed by the site owner.", canonical, body }), 200, { "Cache-Control": CACHE });
+  const canonical = pager.page === 1 ? `${t.origin}/blog` : `${t.origin}/blog/page/${pager.page}`;
+  return html(t, shell(t, { title: `${t.title} — ${t.name}`, description: t.lede, canonical, body }), 200, { "Cache-Control": CACHE });
 }
 
-async function fetchRows(db, page) {
+// `site` is written into the SQL like `status`, so the partial index applies; it is one of the THEMES keys, never request text.
+async function fetchRows(db, page, site) {
+  if (!THEMES[site]) throw new Error("unknown blog site");
   const offset = (page - 1) * PAGE_SIZE;
   const { results } = await db.prepare(
     "SELECT p.molbot_id, p.slug, p.title, p.summary, p.first_published_at, " +
     "(SELECT i.key FROM bot_images i WHERE i.molbot_id = p.molbot_id AND i.status = 'published' AND i.key IS NOT NULL LIMIT 1) AS image_key " +
-    "FROM bot_posts p WHERE p.status = 'published' " +
+    "FROM bot_posts p WHERE p.status = 'published' AND p.site = '" + site + "' " +
     "ORDER BY p.first_published_at DESC, p.molbot_id DESC LIMIT ? OFFSET ?").bind(PAGE_SIZE + 1, offset).all();
   return results;
 }
 
 // One query, no COUNT. The 11th row only decides whether "Older" exists; it is never shown.
-async function serveList(env, rawPage) {
+async function serveList(env, t, site, rawPage) {
   let page = 1;
   if (rawPage !== null) {
     const d = decidePageAction({ rawPage });
-    if (d.action === "redirect-first") return redirect("/blog");
-    if (d.action !== "query") return notFound();
+    if (d.action === "redirect-first") return redirect(t, "/blog");
+    if (d.action !== "query") return notFound(t);
     page = d.page;
   }
-  const rows = await fetchRows(env.DB, page);
-  if (!rows.length && page > 1) return notFound();
+  const rows = await fetchRows(env.DB, page, site);
+  if (!rows.length && page > 1) return notFound(t);
   const pager = computePager({ page, rows: rows.length });
-  return listPage(env, pager, rows.slice(0, PAGE_SIZE), "/blog");
+  return listPage(t, pager, rows.slice(0, PAGE_SIZE), "/blog");
 }
 
-async function serveImage(env, path, method) {
+async function serveImage(env, t, site, path, method) {
   const m = path.match(IMG_RE);
-  if (!m) return notFound();
+  if (!m) return notFound(t);
   const key = `bot-images/${m[1]}/${m[2]}.png`;
   // The key must be the served image of a published post: a draft, a snapshot-only (src_key) or unpublished image is not found.
   const row = await env.DB.prepare(
     "SELECT i.content_type FROM bot_images i JOIN bot_posts p ON p.molbot_id = i.molbot_id " +
-    "WHERE i.key = ? AND i.status = 'published' AND p.status = 'published' LIMIT 1").bind(key).first();
-  if (!row) return notFound();
+    "WHERE i.key = ? AND i.status = 'published' AND p.status = 'published' AND p.site = ? LIMIT 1").bind(key, site).first();
+  if (!row) return notFound(t);
   const obj = await env.MEDIA.get(key);
-  if (!obj) return notFound();
+  if (!obj) return notFound(t);
   const type = String(obj.httpMetadata?.contentType || row.content_type || "").toLowerCase();
-  if (!IMAGE_TYPES.has(type)) return notFound();
+  if (!IMAGE_TYPES.has(type)) return notFound(t);
   return new Response(method === "HEAD" ? null : obj.body, {
-    headers: { "Content-Type": type, "Cache-Control": CACHE, ...SAFE },
+    headers: { "Content-Type": type, "Cache-Control": CACHE, ...t.safe },
   });
 }
 
@@ -272,68 +342,70 @@ const imageUrlFor = ref => {
   return m ? `/blog/_img/${m[1]}/${m[2]}.png` : null;
 };
 
-async function servePost(env, rawSlug) {
+async function servePost(env, t, site, rawSlug) {
   const wanted = rawSlug.toLowerCase();
-  if (wanted.length > 100 || !SLUG_RE.test(wanted) || RESERVED.has(wanted)) return notFound();
-  const post = await env.DB.prepare("SELECT * FROM bot_posts WHERE slug = ? AND status = 'published'").bind(wanted).first();
+  if (wanted.length > 100 || !SLUG_RE.test(wanted) || RESERVED.has(wanted)) return notFound(t);
+  const post = await env.DB.prepare("SELECT * FROM bot_posts WHERE slug = ? AND status = 'published' AND site = ?").bind(wanted, site).first();
   if (post) {
-    if (rawSlug !== wanted) return redirect(slugHref(wanted));   // canonical form is lower-case
+    if (rawSlug !== wanted) return redirect(t, slugHref(wanted));   // canonical form is lower-case
     const img = await env.DB.prepare("SELECT key FROM bot_images WHERE molbot_id = ? AND status = 'published' AND key IS NOT NULL").bind(post.molbot_id).first();
-    return html(postPage(post, img?.key), 200, { "Cache-Control": CACHE });
+    return html(t, postPage(t, post, img?.key), 200, { "Cache-Control": CACHE });
   }
   const moved = await env.DB.prepare(
-    "SELECT slug FROM bot_posts WHERE src_slug = ? AND status = 'published' AND slug <> ? " +
-    "ORDER BY (withdrawn_at IS NOT NULL), first_published_at DESC, molbot_id LIMIT 1").bind(wanted, wanted).first();
-  return moved ? redirect(slugHref(moved.slug)) : notFound();
+    "SELECT slug FROM bot_posts WHERE src_slug = ? AND status = 'published' AND slug <> ? AND site = ? " +
+    "ORDER BY (withdrawn_at IS NOT NULL), first_published_at DESC, molbot_id LIMIT 1").bind(wanted, wanted, site).first();
+  return moved ? redirect(t, slugHref(moved.slug)) : notFound(t);
 }
 
 // post.v2 rendering rule (molbot docs/post-contract.md): an owner post shows its author label and no AI badge, plus the optional editor
 // line when molbot sent one. Every other post (bot, v1) shows this site's own AI label and author label.
-function bylineHtml(p) {
+function bylineHtml(t, p) {
   const date = p.first_published_at ? `<time datetime="${new Date(p.first_published_at * 1000).toISOString()}">${esc(dateLong(p.first_published_at))}</time>` : "";
   if (p.src_authorship_kind === "owner") {
     const editor = p.src_editor_label ? `<span class="editor-label">${esc(p.src_editor_label)}</span>` : "";
     return `<p class="article__meta bb-byline"><span class="author-label">${esc(p.src_author_label)}</span>${editor}${date}</p>`;
   }
-  return `<p class="article__meta bb-byline"><span class="ai-label">${esc(AI_LABEL)}</span><span class="author-label">${esc(AUTHOR_LABEL)}</span>${date}</p>`;
+  return `<p class="article__meta bb-byline"><span class="ai-label">${esc(AI_LABEL)}</span><span class="author-label">${esc(t.authorLabel)}</span>${date}</p>`;
 }
 
-function postPage(p, imageKey) {
-  const url = `${ORIGIN}${slugHref(p.slug)}`;
+function postPage(t, p, imageKey) {
+  const url = `${t.origin}${slugHref(p.slug)}`;
   const m = imageKey && String(imageKey).match(/^bot-images\/([0-9a-f]{16})\/([0-9a-f]{64})\.png$/);
   const cover = m ? `<img class="article__cover bb-cover" src="/blog/_img/${m[1]}/${m[2]}.png" alt="${esc(p.image_alt || "")}" width="1200" height="630" decoding="async">` : "";
   const body = `<div class="bb-wrap"><article class="article bb-article">
-    <a class="bb-back" href="/blog">← Bot blog</a>
+    <a class="bb-back" href="/blog">${esc(t.back)}</a>
     <h1 class="section__title">${esc(p.title)}</h1>
-    ${bylineHtml(p)}
+    ${bylineHtml(t, p)}
     ${cover}
-    <p class="disclaimer bb-disclaimer"><em>${esc(p.src_authorship_kind === "owner" && p.src_disclaimer ? p.src_disclaimer : DISCLAIMER)}</em></p>
+    <p class="disclaimer bb-disclaimer"><em>${esc(p.src_authorship_kind === "owner" && p.src_disclaimer ? p.src_disclaimer : t.disclaimer)}</em></p>
     <div class="article__body bb-prose">${renderMarkdown(p.body_md, { mode: "strict", imageUrlFor })}</div>
     ${sourcesHtml(p.citations)}
     <p class="bb-end"><a class="bb-back" href="/blog">← All posts</a></p>
   </article></div>`;
-  return shell({ title: `${p.title} — Michael Motet Hansen`, description: p.summary || p.title, canonical: url, body });
+  return shell(t, { title: `${p.title} — ${t.name}`, description: p.summary || p.title, canonical: url, body });
 }
 
-/** Returns a Response for a /blog path, or null when the path is not under /blog. */
-export async function blogRoute(request, env, path) {
+/** Returns a Response for a /blog path of the given site ("motethansen" or "vizneo"), or null when the path is not under /blog. */
+export async function blogRoute(request, env, path, site = "motethansen") {
+  const t = THEMES[site];
+  if (!t) return null;
   if (path !== "/blog" && !path.startsWith("/blog/")) return null;
   const method = request.method;
-  if (path === "/blog") return serveList(env, null);
-  if (path === "/blog/") return redirect("/blog");
-  if (path === "/blog/page" || path === "/blog/page/") return notFound();
+  if (path === "/blog") return serveList(env, t, site, null);
+  if (path === "/blog/") return redirect(t, "/blog");
+  if (path === "/blog/page" || path === "/blog/page/") return notFound(t);
   let m = path.match(/^\/blog\/page\/([^/]*)$/);
   if (m) {
-    if (parsePageParam(m[1]) === null) return notFound();
-    return serveList(env, m[1]);
+    if (parsePageParam(m[1]) === null) return notFound(t);
+    return serveList(env, t, site, m[1]);
   }
-  if (path.startsWith("/blog/_img/")) return serveImage(env, path, method);
+  if (path.startsWith("/blog/_img/")) return serveImage(env, t, site, path, method);
   m = path.match(/^\/blog\/([^/]+?)\/?$/);
-  if (!m) return notFound();
+  if (!m) return notFound(t);
   let slug;
-  try { slug = decodeURIComponent(m[1]); } catch { return notFound(); }
-  const resp = await servePost(env, slug);
+  try { slug = decodeURIComponent(m[1]); } catch { return notFound(t); }
+  const resp = await servePost(env, t, site, slug);
   // A trailing slash on a real post redirects to the canonical form.
-  if (resp.status === 200 && path.endsWith("/")) return redirect(slugHref(slug.toLowerCase()));
+  if (resp.status === 200 && path.endsWith("/")) return redirect(t, slugHref(slug.toLowerCase()));
   return resp;
 }

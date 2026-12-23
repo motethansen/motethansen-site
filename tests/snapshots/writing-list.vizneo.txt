@@ -69,7 +69,7 @@ content-type: text/html; charset=utf-8
 <body class="list-page">
   <header class="vh"><div class="wrap">
     <a class="vh__brand" href="/"><img src="/vizneo_shape_logo_color.svg" alt="" width="32" height="32"><span>Vizneo</span></a>
-    <nav aria-label="Primary"><a href="/#about">About</a><a href="/#services">Services</a><a href="/#product">Product</a><a href="/writing/">Writing</a><a href="/#contact">Contact</a></nav>
+    <nav aria-label="Primary"><a href="/#about">About</a><a href="/#services">Services</a><a href="/#product">Product</a><a href="/writing/">Writing</a><a href="/blog">Blog</a><a href="/#contact">Contact</a></nav>
   </div></header>
   <main id="main"><div class="wrap">
   <p class="eyebrow">Writing</p><h1>Articles.</h1>
