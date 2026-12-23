@@ -94,13 +94,15 @@ test('two overlapping runs create no duplicates', quiet(async () => {
   assert.equal((x.inserted || 0) + (y.inserted || 0) + (x.raced || 0) + (y.raced || 0), 2);
 }));
 
-test('slug held by another id: new row takes the suffixed slug', quiet(async () => {
+test('slug held by another id: the new post is refused and recorded, never suffixed', quiet(async () => {
   const env = mkEnv();
   await runIngest(env, NOW, { fetch: feed({ entries: ent('a-one'), posts: { 'a-one': post('a-one') } }) });
   await runIngest(env, NOW + 1, { fetch: feed({ entries: ent('a-one'), posts: { 'a-one': post('a-one', { id: 'other' }) } }) });
-  const slugs = q(env, 'SELECT slug FROM bot_posts ORDER BY slug').map(r => r.slug);
-  assert.equal(slugs.length, 2);
-  assert.match(slugs[1], /^a-one-[0-9a-f]{6}$/);
+  const rows = q(env, 'SELECT slug, molbot_id FROM bot_posts');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].slug, 'a-one');
+  assert.notEqual(rows[0].molbot_id, 'other');
+  assert.equal(q(env, "SELECT COUNT(*) AS n FROM bot_failures WHERE src_slug = 'a-one'")[0].n, 1);
 }));
 
 test('failed listing, empty listing and wrong site change nothing', quiet(async () => {

@@ -185,17 +185,16 @@ test('5a. a reserved slug is recorded as a failure and no row is made; the other
   assert.equal(q(env, 'SELECT last_error FROM bot_failures')[0].last_error, 'slug_reserved');
 });
 
-test('5b. a slug held by another id gets <slug>-<6 hex of sha256(id)> and the holder is untouched', async () => {
+test('5b. a new post whose slug another id holds is refused and recorded; the holder is untouched and the rest go on', async () => {
   const env = mkEnv(); const posts = samples();
   await run(env, 1000, { fetch: feed({ posts }) });
   env.DB.raw.exec(`UPDATE bot_posts SET slug = 'taken-slug', owner_edited_at = 5, version = version + 1 WHERE src_slug = 'synthetic-draft-one'`);
   const holder = one(env, 'synthetic-draft-one');
   posts['taken-slug'] = sample('taken-slug', 'newcomer-id');
   const { result } = await run(env, 2000, { fetch: feed({ posts }) });
-  assert.equal(result.inserted, 1);
-  const row = one(env, 'taken-slug');
-  assert.equal(row.slug, `taken-slug-${(await sha('newcomer-id')).slice(0, 6)}`);
-  assert.equal(row.molbot_id, 'newcomer-id'); assert.equal(row.status, 'draft');
+  assert.equal(result.inserted, 0);
+  assert.equal(env.DB.raw.prepare(`SELECT COUNT(*) AS n FROM bot_posts WHERE molbot_id = 'newcomer-id'`).get().n, 0);
+  assert.equal(env.DB.raw.prepare(`SELECT COUNT(*) AS n FROM bot_failures WHERE src_slug = 'taken-slug'`).get().n, 1);
   assert.deepEqual(pick(one(env, 'synthetic-draft-one'), ['slug', 'molbot_id', 'title']), pick(holder, ['slug', 'molbot_id', 'title']));
 });
 

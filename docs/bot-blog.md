@@ -202,8 +202,10 @@ tried again (section 5).
 ### Titles and slugs
 
 - `molbot_id` is the identity. A renamed source slug with the same id is the same post.
-- A new row takes the source slug. If another id already holds it, the slug is `<slug>-<first 6 hex of sha256(id)>`, with the base cut to fit
-  100 characters.
+- A new row takes the source slug. If a different id already holds it (molbot never reuses a slug, so this only follows a molbot error or an
+  owner rename), the new post is **refused** and recorded in the failures list as `slug_taken`; nothing is written and the rest of the feed goes
+  on. It is never given a suffixed address, because molbot checks the published state by fetching `/blog/<its slug>`, which would then show
+  another post's page (owner decision 2026-12-23).
 - **The owner may change both the title and the slug** of a draft or a post in `/admin`, published or not. Either change sets
   `owner_edited_at`. An owner's title and slug follow the existing article rules (title up to 200 characters; slug of 3 to 100).
 - An owner-edited slug is never rewritten by ingest, and neither is the slug of a post that has ever been published.

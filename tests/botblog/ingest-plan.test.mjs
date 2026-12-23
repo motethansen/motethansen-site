@@ -25,11 +25,11 @@ test('failed record with a different hash is retried', () => {
 test('insert_draft for a new valid item', () => {
   assert.deepEqual(planItem({ item: item(), validation: ok, existing: null }), { action: 'insert_draft' });
 });
-test('reserved slug fails; clash with another id takes a suffix (docs section 4)', () => {
+test('reserved slug fails; a new post whose slug another id holds is refused (docs section 4)', () => {
   for (const s of ['page', 'admin', 'api', 'tag', 'feed', 'images']) {
     assert.deepEqual(planItem({ item: item({ src_slug: s }), validation: ok, existing: null }), { action: 'record_failure', errors: ['slug_reserved'], source_hash: 'h2' });
   }
-  assert.deepEqual(planItem({ item: item(), validation: ok, existing: null, slugHolder: 'other' }), { action: 'insert_draft', slugSuffix: true });
+  assert.deepEqual(planItem({ item: item(), validation: ok, existing: null, slugHolder: 'other' }), { action: 'record_failure', errors: ['slug_taken'], source_hash: 'h2' });
   assert.deepEqual(planItem({ item: item(), validation: ok, existing: null, slugHolder: 'm1' }), { action: 'insert_draft' });
 });
 test('refresh_draft only for an unedited never-published draft', () => {
