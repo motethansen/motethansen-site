@@ -30,9 +30,10 @@ function vizneo(req, res) {
 }
 
 // spawnSync would block this process's event loop and hang the in-process servers.
-// Vizneo mimic: /blog is NOT specially served (404 like any unknown path).
+// Vizneo mimic: it has its own blog (VZ-026), an unknown post is 404.
 function vizneoGood(req, res) {
   const html = (code, body) => { res.writeHead(code, { "content-type": "text/html; charset=utf-8" }); res.end(body); };
+  if (req.url === "/blog") return html(200, "<h1>Blog</h1><span>Written by AI</span>");
   if (req.url === "/writing") return html(200, "<h1>Writing</h1>");
   return html(404, "<h1>Not found</h1>");
 }
@@ -54,23 +55,22 @@ test("passes against a conforming server", async () => {
   try {
     const r = await run(url, "--vizneo-url", viz.url);
     assert.equal(r.status, 0, r.out);
-    assert.equal((r.out.match(/^PASS /gm) || []).length, 4, r.out);
+    assert.equal((r.out.match(/^PASS /gm) || []).length, 5, r.out);
   } finally { server.close(); viz.server.close(); }
 });
 
-test("fails when vizneo serves /blog", async () => {
+test("fails when vizneo has no blog", async () => {
   const { server, url } = await serve((req, res) => {
     if (req.url === "/blog") { res.writeHead(200, { "content-type": "text/html" }); return res.end("Bot blog"); }
     good(req, res);
   });
   const viz = await serve((req, res) => {
-    if (req.url === "/blog") { res.writeHead(200, { "content-type": "text/html" }); return res.end("x"); }
-    good(req, res);
+    res.writeHead(404, { "content-type": "text/html" }); res.end("x");
   });
   try {
     const r = await run(url, "--vizneo-url", viz.url);
     assert.equal(r.status, 1, r.out);
-    assert.match(r.out, /FAIL vizneo-blog-not-served/);
+    assert.match(r.out, /FAIL vizneo-blog /);
   } finally { server.close(); viz.server.close(); }
 });
 

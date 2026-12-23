@@ -114,7 +114,7 @@ function isJavascriptUrl(s) {
   return t.startsWith("javascript:");
 }
 
-function run(obj) {
+function run(obj, host = SITE) {
   const errors = [];
   const add = (code, path, message) => errors.push({ code, path, message });
   const esc = k => String(k).replace(/~/g, "~0").replace(/\//g, "~1");
@@ -139,8 +139,8 @@ function run(obj) {
   };
 
   // site: not in the schema; see the header. Other unknown fields are ignored.
-  if (has(obj, "site") && obj.site !== SITE) {
-    add(C.WRONG_SITE, "/site", `The post is not for ${SITE}.`);
+  if (has(obj, "site") && obj.site !== host) {
+    add(C.WRONG_SITE, "/site", `The post is not for ${host}.`);
   }
 
   const v2 = obj.schema_version === 2;
@@ -253,10 +253,11 @@ function run(obj) {
   return errors;
 }
 
-export function validateDraft(obj) {
+// `host` is the feed host the post must belong to (default motethansen.com); a different `site` field in the post is WRONG_SITE.
+export function validateDraft(obj, host = SITE) {
   let errors;
   try {
-    errors = run(obj);
+    errors = run(obj, host);
   } catch {
     errors = [{ code: C.VALIDATOR_ERROR, path: "", message: "The draft could not be read." }];
   }

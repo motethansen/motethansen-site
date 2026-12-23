@@ -15,7 +15,7 @@ function serve(routes, log) {
     let r = routes[path];
     if (!r) r = routes['*'] || [404, HTML];
     res.writeHead(r[0], { 'content-type': r[1] });
-    res.end(req.method === 'HEAD' ? undefined : '<html><title>Bot blog</title><h1>Bot blog</h1></html>');
+    res.end(req.method === 'HEAD' ? undefined : '<html><title>Bot blog</title><h1>Bot blog</h1><span>Written by AI</span></html>');
   });
   return new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok(srv)));
 }
@@ -31,7 +31,7 @@ async function run(site, viz) {
   } finally { a.close(); b.close(); }
 }
 const goodSite = { '/blog': [200, HTML], '*': [404, HTML] };
-const goodViz = { '/writing': [200, HTML], '/writing/': [200, HTML], '/blog': [404, HTML], '/blog/': [404, HTML], '*': [404, HTML] };
+const goodViz = { '/writing': [200, HTML], '/writing/': [200, HTML], '/blog': [200, HTML], '/blog/': [200, HTML], '*': [404, HTML] };
 
 test('AC1: exits 0 when every response matches', async () => {
   const r = await run(goodSite, goodViz);
@@ -59,8 +59,8 @@ test('AC1: vizneo /writing 500 fails', async () => {
 test('AC1: vizneo /writing with wrong content-type fails', async () => {
   assert.notEqual((await run(goodSite, { ...goodViz, '/writing': [200, 'text/plain'], '/writing/': [200, 'text/plain'] })).code, 0);
 });
-test('AC1: vizneo /blog serving 200 (bot blog leaking onto vizneo) fails', async () => {
-  assert.notEqual((await run(goodSite, { ...goodViz, '/blog': [200, HTML], '/blog/': [200, HTML] })).code, 0);
+test('AC1: vizneo /blog not served (VZ-026: vizneo has its own blog) fails', async () => {
+  assert.notEqual((await run(goodSite, { ...goodViz, '/blog': [404, HTML], '/blog/': [404, HTML] })).code, 0);
 });
 test('AC1: unreachable base URL fails', async () => {
   const b = await serve(goodViz, []);

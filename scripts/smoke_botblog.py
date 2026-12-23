@@ -22,6 +22,7 @@ EXPECT_VIZNEO_WRITING_STATUS = 200
 
 TIMEOUT = 10
 DEFAULT_VIZNEO_URL = "https://vizneo.com"
+AI_LABEL_TEXT = "Written by AI"  # the words molbot looks for on a live post page
 HEADING_TEXT = "Bot blog"
 # Python's default User-Agent gets 403 from Cloudflare, so send a browser-like one.
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
@@ -83,21 +84,6 @@ def simple_check(name, url, expect_status, expect_type, body_text=None):
     return report(True, name, url, status, ctype)
 
 
-def vizneo_blog_check(vizneo):
-    name = "vizneo-blog-not-served"
-    ref_url = vizneo + "/this-path-does-not-exist-smoke"
-    url = vizneo + "/blog"
-    rs, rc, _, rerr = fetch(ref_url)
-    if rerr:
-        return report(False, name, ref_url, "error", "", f"reference request failed: {rerr}")
-    status, ctype, _, err = fetch(url)
-    if err:
-        return report(False, name, url, "error", "", err)
-    same = status == rs and ctype.strip().lower() == rc.strip().lower()
-    return report(same, name, url, status, ctype,
-                  "" if same else f"differs from unknown path: status={rs} content-type={rc}")
-
-
 def main(argv=None):
     p = argparse.ArgumentParser(description="Read-only bot blog smoke checks.")
     p.add_argument("base_url")
@@ -113,7 +99,9 @@ def main(argv=None):
         simple_check("blog-index", base + "/blog", EXPECT_BLOG_STATUS, "text/html", HEADING_TEXT),
         simple_check("blog-unknown-slug", base + "/blog/this-slug-does-not-exist-smoke",
                      EXPECT_BLOG_MISSING_STATUS, "text/html"),
-        vizneo_blog_check(vizneo),
+        # vizneo.com has its own blog (VZ-026): the list says it is AI-written, and an unknown post is a real 404.
+        simple_check("vizneo-blog", vizneo + "/blog", 200, "text/html", AI_LABEL_TEXT),
+        simple_check("vizneo-blog-unknown-slug", vizneo + "/blog/this-slug-does-not-exist-smoke", 404, "text/html"),
         simple_check("vizneo-writing", vizneo + "/writing", EXPECT_VIZNEO_WRITING_STATUS, "text/html"),
     ]
     failed = results.count(False)

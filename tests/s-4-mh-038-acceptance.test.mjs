@@ -180,14 +180,14 @@ test("AC6 image route: only the live image of a published post", async () => {
   assert.equal((await get(env, `/${KEY}`)).status, 404);
 });
 
-test("AC7 vizneo.com: /blog routes are indistinguishable from any unknown path", async () => {
+test("AC7 a host that has no blog: /blog routes are indistinguishable from any unknown path", async () => {
   const { env, add, img } = seed(12);
   add("p", "x", "published"); img("p", KEY, "published");
   await env.MEDIA.put(KEY, new Uint8Array([1]), { httpMetadata: { contentType: "image/png" } });
-  const ref = await get(env, "/zz-unknown-path", "vizneo.com");
+  const ref = await get(env, "/zz-unknown-path", "example.test");
   const refBody = await ref.text();
   for (const p of ["/blog", "/blog/x", "/blog/page/2", `/blog/_img/${POST}/${SHA}.png`]) {
-    const r = await get(env, p, "vizneo.com");
+    const r = await get(env, p, "example.test");
     assert.equal(r.status, ref.status, p);
     assert.equal(await r.text(), refBody, p);
     assert.equal(r.headers.get("content-type"), ref.headers.get("content-type"), p);

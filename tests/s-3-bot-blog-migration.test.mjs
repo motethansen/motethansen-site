@@ -181,9 +181,9 @@ test("S-6: 0005 adds two nullable columns to bot_failures and drops nothing", ()
   assert.doesNotMatch(read("0005_bot_failures_reason.sql").replace(/--.*$/gm, ""), /\bDROP\b/i);
 });
 
-test("post.v2: 0006 is the latest migration; it only adds three nullable src_* columns to bot_posts", () => {
+test("post.v2: 0006 only adds three nullable src_* columns to bot_posts", () => {
   const files = readdirSync(DIR).filter(f => f.endsWith(".sql")).sort();
-  assert.equal(files[files.length - 1], "0006_bot_posts_authorship.sql");
+  assert.ok(files.includes("0006_bot_posts_authorship.sql"));
   const db = new DatabaseSync(":memory:");
   assert.deepEqual(applyAll(db), files);
   const cols = Object.fromEntries(db.prepare("PRAGMA table_info(bot_posts)").all().map(c => [c.name, c]));
@@ -196,6 +196,25 @@ test("post.v2: 0006 is the latest migration; it only adds three nullable src_* c
   const stmts = sql.split(";").map(x => x.trim()).filter(Boolean);
   assert.equal(stmts.length, 3);
   for (const st of stmts) assert.match(st, /^ALTER\s+TABLE\s+bot_posts\s+ADD\s+COLUMN\s+src_(authorship_kind|author_name|editor_label)\s+TEXT$/i);
+});
+
+test("VZ-026: 0007 is the latest migration; it only adds bot_posts.site (default motethansen) and one index", () => {
+  const files = readdirSync(DIR).filter(f => f.endsWith(".sql")).sort();
+  assert.equal(files[files.length - 1], "0007_bot_posts_site.sql");
+  const sql = read("0007_bot_posts_site.sql").replace(/--.*$/gm, "");
+  assert.doesNotMatch(sql, /\bDROP\b/i);
+  const stmts = sql.split(";").map(x => x.trim()).filter(Boolean);
+  assert.equal(stmts.length, 2);
+  assert.match(stmts[0], /^ALTER\s+TABLE\s+bot_posts\s+ADD\s+COLUMN\s+site\s+TEXT\s+NOT\s+NULL\s+DEFAULT\s+'motethansen'$/i);
+  assert.match(stmts[1], /^CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+bot_posts_site_published\s+ON\s+bot_posts/i);
+  // A row written before the migration (by the code that was deployed first) becomes a motethansen.com post.
+  const db = new DatabaseSync(":memory:");
+  for (const f of files.slice(0, -1)) db.exec(read(f));
+  db.exec(`INSERT INTO bot_posts (molbot_id, src_schema_version, src_slug, src_title, src_summary, src_excerpt, src_body_md, src_citations,
+    src_ai_label, src_disclaimer, src_author_label, src_word_count, slug, title, summary, excerpt, body_md, citations, source_hash, created_at, updated_at,
+    last_checked_at) VALUES ('old', 1, 'old-post', 't', 's', 'e', 'b', '[]', 'a', 'd', 'l', 1, 'old-post', 't', 's', 'e', 'b', '[]', 'h', 1, 1, 1)`);
+  db.exec(read("0007_bot_posts_site.sql"));
+  assert.equal(db.prepare("SELECT site FROM bot_posts WHERE molbot_id = 'old'").get().site, "motethansen");
 });
 
 test("S-6: applying all migrations a second time is a no-op", () => {

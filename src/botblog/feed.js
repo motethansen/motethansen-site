@@ -8,6 +8,12 @@ import { signGet, rfc3986 } from './sigv4.js';
 
 export const SITE = 'motethansen.com';
 export const PREFIX = `molbot/exports/sites/${SITE}/`;
+// One feed per site, each under its own prefix. `opts.site` names the site (default motethansen); an unknown name is an error, never a guess.
+export const FEED_HOSTS = Object.freeze({ motethansen: SITE, vizneo: 'vizneo.com' });
+export const feedOf = (opts = {}) => {
+  const host = FEED_HOSTS[opts.site ?? 'motethansen'];
+  return host ? { host, prefix: `molbot/exports/sites/${host}/` } : null;
+};
 export const IMAGE_CAP_BYTES = 524288; // 512 KiB per image (section 8)
 export const MAX_POST_BYTES = 256 * 1024; // section 3, rule 3: a post file over 256 KiB
 export const MAX_INDEX_BYTES = 2 * 1024 * 1024; // section 3 names no limit for index.json: conservative 2 MiB
@@ -116,10 +122,10 @@ function validDateTimeZ(s) {
 // schema_version 1; each entry has a valid slug and a non-empty title; approved_at optional, but if present a UTC date-time;
 // unknown fields accepted and dropped. The entry array is `entries` (or `posts`); the note does not name it.
 // Returns {entries} or {error}.
-function parseIndex(doc) {
+function parseIndex(doc, host = SITE) {
   if (!isObj(doc)) return { error: fail('invalid', { reason: 'not_object' }) };
   if (doc.schema_version !== 1) return { error: fail('invalid', { reason: 'schema_version' }) };
-  if (doc.site !== undefined && doc.site !== SITE) return { error: fail('wrong_site') };
+  if (doc.site !== undefined && doc.site !== host) return { error: fail('wrong_site') };
   const list = Array.isArray(doc.entries) ? doc.entries : Array.isArray(doc.posts) ? doc.posts : null;
   if (!list) return { error: fail('invalid', { reason: 'entries' }) };
   const entries = [];
@@ -197,7 +203,9 @@ async function readJson(r, cap) {
 export async function getIndex(env, opts = {}) {
   const c = config(env);
   if (!c) return { complete: false, error: fail('not_configured') };
-  const r = await request(c, PREFIX + 'index.json', opts);
+  const feed = feedOf(opts);
+  if (!feed) return { complete: false, error: fail('invalid', { reason: 'site' }) };
+  const r = await request(c, feed.prefix + 'index.json', opts);
   if (r.error) return { complete: false, error: r.error };
   if (r.res.status !== 200) {
     r.done();
@@ -205,7 +213,7 @@ export async function getIndex(env, opts = {}) {
   }
   const j = await readJson(r, MAX_INDEX_BYTES);
   if (j.error) return { complete: false, error: j.error };
-  const p = parseIndex(j.value);
+  const p = parseIndex(j.value, feed.host);
   if (p.error) return { complete: false, error: p.error };
   return { complete: true, empty: p.entries.length === 0, entries: p.entries };
 }
@@ -215,12 +223,14 @@ export async function getPost(env, slug, opts = {}) {
   const c = config(env);
   if (!c) return { ok: false, error: fail('not_configured') };
   if (typeof slug !== 'string' || !SLUG_RE.test(slug)) return { ok: false, error: fail('invalid', { reason: 'slug' }) };
-  const r = await request(c, `${PREFIX}posts/${slug}.json`, opts);
+  const feed = feedOf(opts);
+  if (!feed) return { ok: false, error: fail('invalid', { reason: 'site' }) };
+  const r = await request(c, `${feed.prefix}posts/${slug}.json`, opts);
   if (r.error) return { ok: false, error: r.error };
   const j = await readJson(r, MAX_POST_BYTES);
   if (j.error) return { ok: false, error: j.error };
   if (!isObj(j.value)) return { ok: false, error: fail('invalid', { reason: 'not_object' }) };
-  if (j.value.site !== undefined && j.value.site !== SITE) return { ok: false, error: fail('wrong_site') };
+  if (j.value.site !== undefined && j.value.site !== feed.host) return { ok: false, error: fail('wrong_site') };
   return { ok: true, post: j.value };
 }
 
@@ -232,7 +242,9 @@ export async function getImage(env, imagePath, opts = {}) {
   if (typeof imagePath !== 'string' || imagePath.includes('..') || imagePath.startsWith('/') || !IMAGE_PATH_RE.test(imagePath)) {
     return { ok: false, error: fail('invalid', { reason: 'image_path' }) };
   }
-  const r = await request(c, PREFIX + imagePath, opts);
+  const feed = feedOf(opts);
+  if (!feed) return { ok: false, error: fail('invalid', { reason: 'site' }) };
+  const r = await request(c, feed.prefix + imagePath, opts);
   if (r.error) return { ok: false, error: r.error };
   const got = await readCapped(r, IMAGE_CAP_BYTES);
   if (got.error) return { ok: false, error: got.error };

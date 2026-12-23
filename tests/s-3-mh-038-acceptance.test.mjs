@@ -40,6 +40,8 @@ const BOT_MIGRATION = "0004_bot_blog.sql";
 const LATEST_MIGRATION = "0005_bot_failures_reason.sql";
 // 0006 (post.v2 authorship) only adds three nullable src_* columns to bot_posts; it is checked in s-3-bot-blog-migration.test.mjs.
 const AUTHORSHIP_MIGRATION = "0006_bot_posts_authorship.sql";
+// 0007 (VZ-026, the blog on vizneo.com) only adds the site column and one index; it is checked in s-3-bot-blog-migration.test.mjs.
+const SITE_MIGRATION = "0007_bot_posts_site.sql";
 
 function listMigrationFiles() {
   return readdirSync(MIGRATIONS_DIR)
@@ -49,7 +51,7 @@ function listMigrationFiles() {
 
 function getNewMigrations() {
   const all = listMigrationFiles();
-  return all.filter(f => !EXISTING_MIGRATIONS.includes(f) && f !== LATEST_MIGRATION && f !== AUTHORSHIP_MIGRATION);
+  return all.filter(f => !EXISTING_MIGRATIONS.includes(f) && f !== LATEST_MIGRATION && f !== AUTHORSHIP_MIGRATION && f !== SITE_MIGRATION);
 }
 
 function wrapSqlite(sqlite) {

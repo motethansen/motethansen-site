@@ -4,7 +4,9 @@
 // Budget (section 9): 1 index GET + at most MAX_POSTS_PER_RUN post GETs + as many image GETs and R2 puts; D1: 2 reads, one post write and
 // at most one image row write per post, and at most 6 bookkeeping statements (17 + 24 + 8 = 49). No retries inside a run: a write that loses a race is skipped and the slug stays at the front of the queue.
 // All lists are bound as ONE JSON parameter and expanded with json_each, never IN (?, ?, ...).
-import { getIndex, getPost, getImage, ENV_NAMES, MAX_POSTS_PER_RUN, MAX_OBJECT_STORE_REQUESTS, IMAGE_CAP_BYTES } from './feed.js';
+// One run reads ONE site's feed (opts.site, default motethansen): each site has its own cron, so the budget above is per site. Rows,
+// withdrawal and failure records are scoped to that site; only the slug and the id are unique across sites, and a clash is refused.
+import { getIndex, getPost, getImage, ENV_NAMES, MAX_POSTS_PER_RUN, MAX_OBJECT_STORE_REQUESTS, IMAGE_CAP_BYTES, FEED_HOSTS } from './feed.js';
 import { validateDraft } from './validate.js';
 import { planItem, planWithdrawals, selectBatch, isCompleteListing, RESERVED_SLUGS } from './ingest-plan.js';
 
@@ -133,7 +135,7 @@ const SRC_COLS = ['src_schema_version', 'src_slug', 'src_title', 'src_summary', 
 // One upsert per changed post (section 5). The CASE expressions test the stored row at write time. The update branch also requires the
 // version that was read (0 for a new item, which no stored row has), so a row the owner or another run changed since is left alone and
 // meta.changes is 0.
-function upsertStatement(db, s, slug, hash, expectedVersion, now) {
+function upsertStatement(db, s, slug, hash, expectedVersion, now, site = 'motethansen') {
   const v = {
     molbot_id: s.id, src_schema_version: s.schema_version, src_slug: s.slug, src_title: s.title, src_summary: s.summary, src_excerpt: s.excerpt,
     src_body_md: s.body_markdown, src_citations: JSON.stringify(s.citations), src_ai_label: s.ai_label, src_disclaimer: s.disclaimer,
@@ -142,7 +144,7 @@ function upsertStatement(db, s, slug, hash, expectedVersion, now) {
     src_authorship_kind: s.authorship_kind ?? null, src_author_name: s.author_name ?? null, src_editor_label: s.editor_label ?? null,
     slug, title: s.title, summary: s.summary, excerpt: s.excerpt, body_md: s.body_markdown, citations: JSON.stringify(s.citations),
     image_alt: s.image ? s.image.alt : null,
-    status: 'draft', owner_edited_at: null, source_hash: hash, version: 1, has_newer_source: 0, missing_runs: 0, withdrawn_at: null,
+    site, status: 'draft', owner_edited_at: null, source_hash: hash, version: 1, has_newer_source: 0, missing_runs: 0, withdrawn_at: null,
     created_at: now, updated_at: now, last_checked_at: now,
   };
   const cols = Object.keys(v);
@@ -199,8 +201,14 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
     return { skipped: 'not_configured' };
   }
   const db = env.DB;
+  const site = opts.site || 'motethansen';
+  const feedHost = FEED_HOSTS[site];
+  if (!feedHost) { console.log(`[botblog] ingest skipped: unknown site ${JSON.stringify(site)}`); return { skipped: 'unknown_site' }; }
+  // Failure records are keyed by the source slug; a slug has no '/', so another site's key can never meet motethansen.com's.
+  const fkey = slug => (site === 'motethansen' ? slug : `${site}/${slug}`);
+  const unkey = key => (site === 'motethansen' ? key : key.slice(site.length + 1));
   const budget = { used: 0, cap: MAX_OBJECT_STORE_REQUESTS };
-  const feedOpts = { fetch: opts.fetch, now: now * 1000, budget };
+  const feedOpts = { fetch: opts.fetch, now: now * 1000, budget, site };
 
   const listing = await getIndex(env, feedOpts);
   if (!isCompleteListing(listing)) {
@@ -211,15 +219,17 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
   const entries = listing.entries;
 
   // Two reads: every row without bodies (joined to its image row), and the failure records of the index slugs.
-  const rows = (await db.prepare(
-    `SELECT p.molbot_id, p.src_slug, p.slug, p.status, p.owner_edited_at, p.first_published_at, p.source_hash, p.version, p.withdrawn_at,
+  const allRows = (await db.prepare(
+    `SELECT p.site, p.molbot_id, p.src_slug, p.slug, p.status, p.owner_edited_at, p.first_published_at, p.source_hash, p.version, p.withdrawn_at,
             p.missing_runs, p.last_checked_at, i.key AS live_image, i.molbot_id AS image_row, i.src_key AS image_src_key,
             i.skip_reason AS image_skip, i.src_bytes AS image_bytes
        FROM bot_posts p LEFT JOIN bot_images i ON i.molbot_id = p.molbot_id`).all()).results;
+  // This site's rows drive the queue and withdrawal. Ids and slugs are unique across both sites, so those maps read every row.
+  const rows = allRows.filter(r => r.site === site);
   const failures = (await db.prepare('SELECT src_slug, fail_count, last_checked_at, source_hash FROM bot_failures WHERE src_slug IN (SELECT value FROM json_each(?1))')
-    .bind(JSON.stringify(entries.map(e => e.slug))).all()).results;
-  const byId = new Map(rows.map(r => [r.molbot_id, r]));
-  const slugOwner = new Map(rows.map(r => [r.slug, r.molbot_id]));
+    .bind(JSON.stringify(entries.map(e => fkey(e.slug)))).all()).results.map(f => ({ ...f, src_slug: unkey(f.src_slug) }));
+  const byId = new Map(allRows.map(r => [r.molbot_id, r]));
+  const slugOwner = new Map(allRows.map(r => [r.slug, r.molbot_id]));
   const failed = new Set(failures.map(f => f.src_slug));
   const failedBy = new Map(failures.map(f => [f.src_slug, f]));
 
@@ -228,7 +238,7 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
   const failedSlugs = [];
   const fail = (slug, hash, errors, skipped = false) => {
     const prev = failedBy.get(slug);
-    failedSlugs.push({ s: slug, h: hash, e: errors ? errorText(errors) : null, inc: skipped ? 0 : 1, p: prev ? prev.last_checked_at : null });
+    failedSlugs.push({ s: fkey(slug), h: hash, e: errors ? errorText(errors) : null, inc: skipped ? 0 : 1, p: prev ? prev.last_checked_at : null });
     if (!skipped) stats.failed++;
   };
   const readOk = []; // slugs read and valid
@@ -245,10 +255,12 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
       fail(slug, null, [`READ_${String((got.error && got.error.type) || 'failed').toUpperCase()}`]); continue; // transient: no hash, retried
     }
     const post = got.post;
-    const v = validateDraft(post);
+    const v = validateDraft(post, feedHost);
     const errs = v.ok ? [] : v.errors.map(e => ({ code: e.code, message: e.message }));
     if (v.ok && post.slug !== slug) errs.push({ code: 'SLUG_MISMATCH' }); // section 3, rule 5
-    const existing = v.ok && typeof post.id === 'string' ? byId.get(post.id) || null : null;
+    const known = v.ok && typeof post.id === 'string' ? byId.get(post.id) || null : null;
+    const existing = known && known.site === site ? known : null;
+    if (known && !existing) errs.push({ code: 'id_other_site' }); // this id belongs to the other site's post: never touch it
     if (v.ok && !existing && RESERVED_SLUGS.includes(slug)) errs.push({ code: 'slug_reserved' });
     // Failure gate (section 5): the hash of the source content as read decides whether this failure is new. Unchanged: skip without any
     // further request or write. Changed or never recorded: record it again.
@@ -294,7 +306,7 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
       const img = stored && stored.outcome ? { path: snap.image.path, ...stored } : null;
       const same = existing && existing.image_row && img && existing.image_src_key === img.key && existing.image_skip === img.skip_reason &&
         existing.image_bytes === img.bytes;
-      const stmts = [upsertStatement(db, snap, ownSlug, hash, expected, now)];
+      const stmts = [upsertStatement(db, snap, ownSlug, hash, expected, now, site)];
       if (!snap.image || img) {
         const is = same ? null : imageStatement(db, snap.id, img, hash, expected, now, !!(existing && existing.image_row));
         if (is) stmts.push(is);
@@ -311,7 +323,7 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
       Object.assign(existing, { last_checked_at: now, missing_runs: 0, withdrawn_at: null, source_hash: hash, version: existing.version + 1 });
     } else {
       stats.inserted++;
-      const row = { molbot_id: snap.id, src_slug: slug, slug: ownSlug, status: 'draft', owner_edited_at: null, first_published_at: null,
+      const row = { site, molbot_id: snap.id, src_slug: slug, slug: ownSlug, status: 'draft', owner_edited_at: null, first_published_at: null,
         source_hash: hash, version: 1, withdrawn_at: null, missing_runs: 0, last_checked_at: now, live_image: null };
       rows.push(row); byId.set(snap.id, row); slugOwner.set(ownSlug, snap.id);
     }
@@ -340,7 +352,7 @@ export async function runIngest(env, now = Math.floor(Date.now() / 1000), opts =
   if (cleared.length) {
     add(db.prepare(`DELETE FROM bot_failures WHERE EXISTS (SELECT 1 FROM json_each(?1) j WHERE json_extract(j.value, '$.s') = bot_failures.src_slug
       AND json_extract(j.value, '$.p') = bot_failures.last_checked_at)`)
-      .bind(JSON.stringify(cleared.map(s => ({ s, p: failedBy.get(s).last_checked_at })))), cleared.length);
+      .bind(JSON.stringify(cleared.map(s => ({ s: fkey(s), p: failedBy.get(s).last_checked_at })))), cleared.length);
   }
   if (touched.length) {
     // Unchanged items: only if the row still has the version and source_hash that were read (an owner save bumps the version).

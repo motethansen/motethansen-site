@@ -124,9 +124,9 @@ test("image route streams only after auth, only bot keys; nothing public", async
   }
 });
 
-test("other hosts get 404 after auth", async () => {
+test("hosts that are not a site get 404 after auth", async () => {
   const { env } = seed();
-  const r = await route(new Request("https://vizneo.com/api/admin/bot-posts", { headers: { cookie: await cookie() } }), env);
+  const r = await route(new Request("https://example.test/api/admin/bot-posts", { headers: { cookie: await cookie() } }), env);
   assert.equal(r.status, 404);
 });
 

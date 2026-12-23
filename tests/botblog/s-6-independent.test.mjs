@@ -34,7 +34,7 @@ const get = (env, path) => route(new Request(`https://motethansen.com${path}`), 
 
 test('S6-1 scheduled() exists and wrangler.toml has the 6-hourly cron', () => {
   assert.equal(typeof worker.scheduled, 'function');
-  assert.match(readFileSync(new URL('../../workers/articles/wrangler.toml', import.meta.url), 'utf8'), /\[triggers\][^\[]*crons\s*=\s*\[\s*"17 \*\/6 \* \* \*"\s*\]/);
+  assert.match(readFileSync(new URL('../../workers/articles/wrangler.toml', import.meta.url), 'utf8'), /\[triggers\][^\[]*crons\s*=\s*\[\s*"17 \*\/6 \* \* \*"\s*,\s*"47 \*\/6 \* \* \*"\s*\]/);
 });
 
 test('S6-2 first run: drafts only, images under bot-images/, nothing public', async () => {

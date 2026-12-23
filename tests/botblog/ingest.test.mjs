@@ -187,7 +187,7 @@ test('Worker exports scheduled and wrangler.toml has the cron', async () => {
   const { readFileSync } = await import('node:fs');
   assert.equal(typeof worker.scheduled, 'function');
   const toml = readFileSync(new URL('../../workers/articles/wrangler.toml', import.meta.url), 'utf8');
-  assert.match(toml, /\[triggers\]\s*\ncrons = \["17 \*\/6 \* \* \*"\]/);
+  assert.match(toml, /\[triggers\]\s*\ncrons = \["17 \*\/6 \* \* \*", "47 \*\/6 \* \* \*"\]/);
   let waited; const l = console.log; console.log = () => {};
   worker.scheduled({}, { DB: makeD1() }, { waitUntil: p => { waited = p; } });
   await waited; console.log = l;
