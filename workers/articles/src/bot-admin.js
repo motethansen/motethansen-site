@@ -17,7 +17,7 @@ const RESERVED = ["page", "_img"];
 const HOSTS = ["motethansen.com", "www.motethansen.com"];
 const HEADERS = {
   "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-  "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
   "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow",
 };
 const BASE = "/api/admin/bot-posts";
