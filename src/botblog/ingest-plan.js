@@ -35,8 +35,10 @@ export function planItem({ item, validation, existing, failedRecord, slugHolder 
   }
   if (!existing) {
     if (reserved.has(item.src_slug)) return { action: 'record_failure', errors: ['slug_reserved'], source_hash: hash };
-    // Section 4: a slug held by another id is not a failure; the new row takes <slug>-<6 hex of sha256(id)>.
-    return slugHolder && slugHolder !== item.molbot_id ? { action: 'insert_draft', slugSuffix: true } : { action: 'insert_draft' };
+    // Section 4 (owner decision 2026-12-23): a new post whose slug is held by a different id is refused and recorded, never suffixed.
+    // molbot never reuses a slug, and its liveness check fetches /blog/<its slug>, which would show the other post's page.
+    if (slugHolder && slugHolder !== item.molbot_id) return { action: 'record_failure', errors: ['slug_taken'], source_hash: hash };
+    return { action: 'insert_draft' };
   }
   if (isFree(existing)) return withClear({ action: 'refresh_draft' }, existing);
   const a = { action: 'snapshot_only', setHasNewerSource: true };
