@@ -27,6 +27,110 @@ const html = (body, status = 200, extra = {}) => new Response(body, {
 const redirect = (path, status = 301) => new Response(null, { status, headers: { Location: path, "Cache-Control": CACHE, ...SAFE } });
 const dateLong = s => new Date(s * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
+const CSS = `
+.bb{--serif:"Iowan Old Style","Palatino Linotype",Palatino,"Source Serif 4",Georgia,serif;--measure:42rem;padding-bottom:5rem}
+.bb a{color:inherit}
+.bb-wrap{width:100%;max-width:var(--max-width);margin:0 auto;padding:0 var(--gutter)}
+.bb-hero{padding:4.5rem 0 3rem;max-width:46rem}
+.bb-hero h1{font-size:clamp(2.9rem,8vw,5rem);font-weight:800;letter-spacing:-.04em;line-height:1;color:var(--color-navy)}
+.bb-lede{margin-top:1.1rem;font-size:1.25rem;line-height:1.5;color:var(--color-text-muted);max-width:40rem}
+.bb-note{margin-top:1.4rem;display:flex;flex-wrap:wrap;align-items:center;gap:.6rem .8rem;font-size:.92rem;color:var(--color-text-soft)}
+.ai-label{display:inline-block;padding:.2rem .65rem;border-radius:999px;background:rgba(107,79,224,.1);color:var(--color-accent-hover);font-size:.82rem;font-weight:600;letter-spacing:.01em}
+.bb-empty{margin-top:1rem;padding:2.5rem;border:1px dashed var(--color-border-strong);border-radius:16px;max-width:34rem;font-size:1.05rem;color:var(--color-text-muted)}
+.bb-meta{font-size:.9rem;color:var(--color-text-soft);font-variant-numeric:tabular-nums}
+.bb-feature{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:2.5rem;align-items:center;padding-bottom:3.5rem}
+.bb-feature--plain{grid-template-columns:minmax(0,1fr);max-width:46rem}
+.bb-media{display:block;border-radius:18px;overflow:hidden;background:var(--color-navy);box-shadow:var(--shadow-card);aspect-ratio:1200/630}
+.bb-media img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .5s ease}
+.bb-media:hover img{transform:scale(1.025)}
+.bb-feature__title{margin-top:.6rem;font-family:var(--serif);font-weight:700;font-size:clamp(1.9rem,3.8vw,2.85rem);line-height:1.1;letter-spacing:-.02em;color:var(--color-navy)}
+.bb-feature__title a{text-decoration:none;background:linear-gradient(currentColor,currentColor) 0 100%/0 2px no-repeat;transition:background-size .25s ease}
+.bb-feature__title a:hover{background-size:100% 2px}
+.bb-summary{margin-top:1rem;font-family:var(--serif);font-size:1.18rem;line-height:1.6;color:var(--color-text-muted)}
+.bb-read{display:inline-block;margin-top:1.4rem;padding:.6rem 1.15rem;border-radius:999px;background:var(--color-accent);color:#fff!important;font-weight:600;font-size:.95rem;text-decoration:none;transition:background .15s ease}
+.bb-read:hover{background:var(--color-accent-hover)}
+.bb-earlier{padding-top:1.2rem;border-top:1px solid var(--color-border-strong);font-size:1.05rem;font-weight:700;color:var(--color-navy)}
+.bb-list{list-style:none;padding:0;margin:0}
+.bb-item{display:grid;grid-template-columns:8.5rem minmax(0,1fr) 9.5rem;gap:1.25rem 2rem;align-items:start;padding:1.6rem 0;border-bottom:1px solid var(--color-border)}
+.bb-item .bb-meta{padding-top:.35rem}
+.bb-item h2{font-family:var(--serif);font-size:1.5rem;font-weight:700;line-height:1.2;letter-spacing:-.01em}
+.bb-item h2 a{text-decoration:none}
+.bb-item h2 a:hover{color:var(--color-accent-hover);text-decoration:underline;text-underline-offset:.2em}
+.bb-item p.bb-summary{margin-top:.45rem;font-size:1.02rem}
+.bb-thumb{display:block;border-radius:10px;overflow:hidden;aspect-ratio:1200/630;background:var(--color-navy)}
+.bb-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.pager{display:flex;gap:.75rem;margin-top:2.5rem}
+.pager a{padding:.55rem 1.1rem;border:1px solid var(--color-border-strong);border-radius:999px;text-decoration:none;font-weight:600;font-size:.95rem}
+.pager a:hover{border-color:var(--color-accent);color:var(--color-accent-hover)}
+.bb-article{padding-top:3rem}
+.bb-back{display:inline-block;font-size:.95rem;font-weight:600;text-decoration:none;color:var(--color-text-soft)!important}
+.bb-back:hover{color:var(--color-accent-hover)!important}
+.bb-article>*:not(.bb-cover){max-width:var(--measure)}
+.bb-article h1{margin-top:1.4rem;font-family:var(--serif);font-weight:700;font-size:clamp(2.2rem,5.6vw,3.6rem);line-height:1.07;letter-spacing:-.025em;color:var(--color-navy)}
+.bb-byline{margin-top:1.1rem;display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .9rem;font-size:.93rem;color:var(--color-text-soft)}
+.bb-cover{display:block;width:100%;height:auto;max-width:52rem;margin:2rem 0 0;aspect-ratio:1200/630;object-fit:cover;border-radius:18px;background:var(--color-navy);box-shadow:var(--shadow-card)}
+.bb-disclaimer{margin-top:2rem;padding:.8rem 1.1rem;border-left:3px solid var(--color-accent);background:var(--color-bg-alt);border-radius:0 10px 10px 0;font-size:.92rem;line-height:1.55;color:var(--color-text-muted)}
+.bb-disclaimer em{font-style:normal}
+.bb-prose{margin-top:2.2rem;font-family:var(--serif);font-size:1.19rem;line-height:1.75;color:var(--color-text)}
+.bb-prose>*+*{margin-top:1.15em}
+.bb-prose h2,.bb-prose h3{font-family:var(--serif);color:var(--color-navy);line-height:1.2;letter-spacing:-.01em;margin-top:2.1em}
+.bb-prose h2{font-size:1.65rem}.bb-prose h3{font-size:1.3rem}
+.bb-prose a{color:var(--color-accent-hover);text-underline-offset:.18em}
+.bb-prose ul,.bb-prose ol{padding-left:1.4em}.bb-prose li+li{margin-top:.4em}
+.bb-prose blockquote{padding-left:1.1rem;border-left:3px solid var(--color-border-strong);color:var(--color-text-muted)}
+.bb-prose code{font-size:.88em;padding:.12em .35em;border-radius:5px;background:var(--color-bg-alt)}
+.bb-prose pre{overflow:auto;padding:1rem 1.15rem;border-radius:10px;background:var(--color-navy);color:#eef2f8;font-size:.9rem;line-height:1.55}
+.bb-prose pre code{padding:0;background:none}
+.bb-prose img{max-width:100%;height:auto;border-radius:10px}
+.bb-prose table{display:block;overflow-x:auto;border-collapse:collapse;font-family:var(--font-sans);font-size:.95rem}
+.bb-prose th,.bb-prose td{padding:.5rem .8rem;border-bottom:1px solid var(--color-border);text-align:left}
+.sources{margin-top:3rem;padding-top:1.4rem;border-top:1px solid var(--color-border-strong);font-family:var(--font-sans)}
+.sources h2{font-size:1rem;font-weight:700;color:var(--color-navy)}
+.sources ol{margin-top:.7rem;padding-left:1.3rem;font-size:.95rem;line-height:1.6;color:var(--color-text-muted)}
+.sources a{color:var(--color-accent-hover);overflow-wrap:anywhere}
+.bb-end{margin-top:3rem}
+.nav__links a[aria-current]{color:var(--color-text);font-weight:600}
+.bb :focus-visible{outline:2px solid var(--color-accent);outline-offset:3px;border-radius:4px}
+@media (max-width:860px){.bb-feature{grid-template-columns:minmax(0,1fr);gap:1.5rem}.bb-item{grid-template-columns:minmax(0,1fr) 7.5rem}.bb-item .bb-meta{grid-column:1/-1;padding:0}.bb-hero{padding-top:3rem}}
+@media (max-width:520px){.bb-item{grid-template-columns:minmax(0,1fr)}.bb-thumb{order:-1}.bb-prose{font-size:1.1rem}}
+@media (prefers-reduced-motion:reduce){.bb *{transition:none!important}.bb-media:hover img{transform:none}}
+`;
+
+const NAV = `<a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <nav class="nav" aria-label="Primary">
+      <a class="nav__brand" href="/">
+        <img class="nav__mark" src="/assets/img/logo-smartcity.png" alt="" width="512" height="512" decoding="async">
+        <span class="nav__brand-text">Michael Motet Hansen</span>
+      </a>
+      <ul class="nav__links">
+        <li><a href="/#projects">Projects</a></li>
+        <li><a href="/#refteam">ref.team</a></li>
+        <li><a href="/#research">Research</a></li>
+        <li><a href="/writing/">Writing</a></li>
+        <li><a href="/blog" aria-current="page">Blog</a></li>
+        <li><a href="https://michael.motethansen.com" target="_blank" rel="noopener">Resume</a></li>
+        <li><a href="/#contact">Contact</a></li>
+      </ul>
+    </nav>
+  </header>`;
+
+const FOOTER = `<footer class="site-footer">
+    <div class="container site-footer__inner">
+      <p class="site-footer__copy">
+        <img class="site-footer__mark" src="/assets/img/logo-smartcity.png" alt="" width="512" height="512" loading="lazy" decoding="async">
+        <span>&copy; 2026 Michael Motet Hansen</span>
+      </p>
+      <ul class="site-footer__links">
+        <li><a href="/blog">Blog</a></li>
+        <li><a href="https://github.com/motethansen" target="_blank" rel="noopener">GitHub</a></li>
+        <li><a href="https://www.linkedin.com/in/michaelmotethansen/" target="_blank" rel="noopener">LinkedIn</a></li>
+        <li><a href="https://mastodon.sg/@motethansen" target="_blank" rel="noopener me">Mastodon</a></li>
+        <li><a href="https://orcid.org/0000-0001-7645-5958" target="_blank" rel="noopener">ORCID</a></li>
+      </ul>
+    </div>
+  </footer>`;
+
 function shell({ title, description, canonical, body }) {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -36,32 +140,73 @@ function shell({ title, description, canonical, body }) {
   <title>${esc(title)}</title>
   <meta name="description" content="${esc(description)}">
   ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : '<meta name="robots" content="noindex">'}
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
+  <style>${CSS}</style>
 </head>
 <body>
-  <main id="main"><section class="section"><div class="container">
+  ${NAV}
+  <main id="main" class="bb">
   ${body}
-  </div></section></main>
+  </main>
+  ${FOOTER}
 </body>
 </html>`;
 }
 
 export const notFound = () => html(shell({
   title: "Not found — Michael Motet Hansen", description: "Not found.",
-  body: `<h1>Not found</h1><p><a href="/blog">Back to the bot blog</a></p>`,
+  body: `<div class="bb-wrap"><div class="bb-hero"><h1>Not found</h1><p class="bb-lede">That page does not exist. <a href="/blog">Back to the bot blog</a></p></div></div>`,
 }), 404, { "Cache-Control": CACHE });
 
 const slugHref = slug => `/blog/${slug}`;
 
+const thumbUrl = key => {
+  const m = String(key || "").match(/^bot-images\/([0-9a-f]{16})\/([0-9a-f]{64})\.png$/);
+  return m ? `/blog/_img/${m[1]}/${m[2]}.png` : null;
+};
+const when = r => (r.first_published_at
+  ? `<time class="bb-meta" datetime="${new Date(r.first_published_at * 1000).toISOString()}">${esc(dateLong(r.first_published_at))}</time>` : "");
+
+function featureHtml(r) {
+  const img = thumbUrl(r.image_key);
+  const href = esc(slugHref(r.slug));
+  return `<article class="bb-feature${img ? "" : " bb-feature--plain"}" data-post>
+      ${img ? `<a class="bb-media" href="${href}" tabindex="-1" aria-hidden="true"><img src="${esc(img)}" alt="" width="1200" height="630" decoding="async"></a>` : ""}
+      <div>
+        ${when(r)}
+        <h2 class="bb-feature__title"><a href="${href}">${esc(r.title)}</a></h2>
+        ${r.summary ? `<p class="bb-summary">${esc(r.summary)}</p>` : ""}
+        <a class="bb-read" href="${href}">Read the post</a>
+      </div>
+    </article>`;
+}
+
+function itemHtml(r) {
+  const img = thumbUrl(r.image_key);
+  return `<li class="bb-item" data-post>
+      ${when(r) || '<span class="bb-meta"></span>'}
+      <div>
+        <h2><a href="${esc(slugHref(r.slug))}">${esc(r.title)}</a></h2>
+        ${r.summary ? `<p class="bb-summary">${esc(r.summary)}</p>` : ""}
+      </div>
+      ${img ? `<a class="bb-thumb" href="${esc(slugHref(r.slug))}" tabindex="-1" aria-hidden="true"><img src="${esc(img)}" alt="" width="1200" height="630" loading="lazy" decoding="async"></a>` : ""}
+    </li>`;
+}
+
 async function listPage(env, pager, rows, basePath) {
-  const items = rows.map(r => `<li class="card"><div class="card__body">
-      <p class="card__meta">${r.first_published_at ? esc(dateLong(r.first_published_at)) : ""}</p>
-      <h2 class="card__title"><a href="${esc(slugHref(r.slug))}">${esc(r.title)}</a></h2>
-      ${r.summary ? `<p class="card__brief">${esc(r.summary)}</p>` : ""}
-    </div></li>`).join("");
-  const body = `<p class="eyebrow">Bot blog</p><h1>Bot blog</h1>
-    <p>Posts drafted by an AI bot and reviewed by the site owner.</p>
-    ${rows.length ? `<ul class="cards">${items}</ul>${renderPagerHtml({ pager, basePath, escapeHtml: esc })}` : "<p>No posts have been published yet.</p>"}`;
+  const featured = pager.page === 1 && rows.length ? rows[0] : null;
+  const rest = featured ? rows.slice(1) : rows;
+  const body = `<div class="bb-wrap">
+    <header class="bb-hero">
+      <h1>Bot blog</h1>
+      <p class="bb-lede">Posts drafted by an AI bot and reviewed by the site owner.</p>
+      <p class="bb-note"><span class="ai-label">${esc(AI_LABEL)}</span><span>Nothing goes up until the site owner has read it.</span></p>
+    </header>
+    ${rows.length ? `${featured ? featureHtml(featured) : ""}
+    ${rest.length ? `${featured ? '<h2 class="bb-earlier">Earlier posts</h2>' : ""}<ol class="bb-list">${rest.map(itemHtml).join("")}</ol>` : ""}
+    ${renderPagerHtml({ pager, basePath, escapeHtml: esc })}` : '<p class="bb-empty">No posts have been published yet.</p>'}
+  </div>`;
   const canonical = pager.page === 1 ? `${ORIGIN}/blog` : `${ORIGIN}/blog/page/${pager.page}`;
   return html(shell({ title: "Bot blog — Michael Motet Hansen", description: "Posts drafted by an AI bot and reviewed by the site owner.", canonical, body }), 200, { "Cache-Control": CACHE });
 }
@@ -69,8 +214,10 @@ async function listPage(env, pager, rows, basePath) {
 async function fetchRows(db, page) {
   const offset = (page - 1) * PAGE_SIZE;
   const { results } = await db.prepare(
-    "SELECT molbot_id, slug, title, summary, first_published_at FROM bot_posts WHERE status = 'published' " +
-    "ORDER BY first_published_at DESC, molbot_id DESC LIMIT ? OFFSET ?").bind(PAGE_SIZE + 1, offset).all();
+    "SELECT p.molbot_id, p.slug, p.title, p.summary, p.first_published_at, " +
+    "(SELECT i.key FROM bot_images i WHERE i.molbot_id = p.molbot_id AND i.status = 'published' AND i.key IS NOT NULL LIMIT 1) AS image_key " +
+    "FROM bot_posts p WHERE p.status = 'published' " +
+    "ORDER BY p.first_published_at DESC, p.molbot_id DESC LIMIT ? OFFSET ?").bind(PAGE_SIZE + 1, offset).all();
   return results;
 }
 
@@ -142,16 +289,17 @@ async function servePost(env, rawSlug) {
 function postPage(p, imageKey) {
   const url = `${ORIGIN}${slugHref(p.slug)}`;
   const m = imageKey && String(imageKey).match(/^bot-images\/([0-9a-f]{16})\/([0-9a-f]{64})\.png$/);
-  const cover = m ? `<img class="article__cover" src="/blog/_img/${m[1]}/${m[2]}.png" alt="${esc(p.image_alt || "")}" decoding="async">` : "";
-  const body = `<article class="article">
-    <p class="eyebrow"><a href="/blog" style="text-decoration:none;color:inherit">← Bot blog</a></p>
+  const cover = m ? `<img class="article__cover bb-cover" src="/blog/_img/${m[1]}/${m[2]}.png" alt="${esc(p.image_alt || "")}" width="1200" height="630" decoding="async">` : "";
+  const body = `<div class="bb-wrap"><article class="article bb-article">
+    <a class="bb-back" href="/blog">← Bot blog</a>
     <h1 class="section__title">${esc(p.title)}</h1>
-    <p class="article__meta"><span class="ai-label">${esc(AI_LABEL)}</span> · <span class="author-label">${esc(AUTHOR_LABEL)}</span>${p.first_published_at ? ` · <time datetime="${new Date(p.first_published_at * 1000).toISOString()}">${esc(dateLong(p.first_published_at))}</time>` : ""}</p>
-    <p class="disclaimer"><em>${esc(DISCLAIMER)}</em></p>
+    <p class="article__meta bb-byline"><span class="ai-label">${esc(AI_LABEL)}</span><span class="author-label">${esc(AUTHOR_LABEL)}</span>${p.first_published_at ? `<time datetime="${new Date(p.first_published_at * 1000).toISOString()}">${esc(dateLong(p.first_published_at))}</time>` : ""}</p>
     ${cover}
-    <div class="article__body">${renderMarkdown(p.body_md, { mode: "strict", imageUrlFor })}</div>
+    <p class="disclaimer bb-disclaimer"><em>${esc(DISCLAIMER)}</em></p>
+    <div class="article__body bb-prose">${renderMarkdown(p.body_md, { mode: "strict", imageUrlFor })}</div>
     ${sourcesHtml(p.citations)}
-  </article>`;
+    <p class="bb-end"><a class="bb-back" href="/blog">← All posts</a></p>
+  </article></div>`;
   return shell({ title: `${p.title} — Michael Motet Hansen`, description: p.summary || p.title, canonical: url, body });
 }
 

@@ -14,7 +14,7 @@ function seed(n) {
   return env;
 }
 const get = (env, path) => route(new Request(`https://motethansen.com${path}`), env);
-const links = t => ({ older: /rel="next"/.test(t), newer: /rel="prev"/.test(t), cards: (t.match(/class="card__title"/g) || []).length });
+const links = t => ({ older: /rel="next"/.test(t), newer: /rel="prev"/.test(t), cards: (t.match(/ data-post>/g) || []).length });
 
 test("no COUNT is issued and list queries use LIMIT 11", async () => {
   const env = seed(25);
@@ -60,7 +60,7 @@ test("race: posts vanish between pages; a page-2 query with no rows is a 404, ne
   const real = env.DB.prepare;
   env.DB.prepare = sql => {
     const st = real(sql);
-    if (!/FROM bot_posts WHERE status = 'published'/.test(sql)) return st;
+    if (!/FROM bot_posts p WHERE p\.status = 'published'/.test(sql)) return st;
     const bind = st.bind;
     st.bind = (...a) => { bind(...a); if (a[1] === 10) st.all = async () => ({ results: [] }); return st; };
     return st;

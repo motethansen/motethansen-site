@@ -97,7 +97,7 @@ test('2. an edited or published post that gains an image: R2 holds it, only the 
     if (post.status === 'published') { // the live page is served, and shows no image for a snapshot-only one
       assert.equal(res.status, 200, s);
       const text = await res.text();
-      assert.doesNotMatch(text, /<img\b/, s); assert.ok(!text.includes('bot-images') && !text.includes(img.src_key.split('/').pop()), s);
+      assert.doesNotMatch(text, /<img\b[^>]*(?:_img|bot-images)/, s); assert.ok(!text.includes('bot-images') && !text.includes(img.src_key.split('/').pop()), s);
     } else assert.equal(res.status, 404, s); // an edited draft is not public
     assert.equal((await get(env, '/blog/_img/' + img.src_key.slice('bot-images/'.length))).status, 404, s); // the snapshot-only image is not served
   }

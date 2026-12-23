@@ -31,11 +31,11 @@ test("list: empty state, newest first, 10 per page, pager links", async () => {
   assert.match(t, /<h1>Bot blog<\/h1>/); assert.match(t, /No posts have been published/); assert.doesNotMatch(t, /class="pager"/);
   ({ env } = seed(25));
   r = await get(env, "/blog"); t = await r.text();
-  assert.equal((t.match(/class="card__title"/g) || []).length, 10);
+  assert.equal((t.match(/ data-post>/g) || []).length, 10);
   assert.ok(t.indexOf("/blog/post-24") < t.indexOf("/blog/post-23"));
   assert.match(t, /Older/); assert.doesNotMatch(t, />Newer</);
   t = await (await get(env, "/blog/page/3")).text();
-  assert.equal((t.match(/class="card__title"/g) || []).length, 5);
+  assert.equal((t.match(/ data-post>/g) || []).length, 5);
   assert.match(t, /Newer/); assert.doesNotMatch(t, />Older</);
   assert.equal(r.headers.get("content-security-policy"), CSP);
 });
