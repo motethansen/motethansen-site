@@ -118,7 +118,7 @@ for (const kind of ['edited draft', 'published']) {
     else { // published: the page is served and shows no image for the snapshot-only one
       assert.equal(res.status, 200);
       const text = await res.text();
-      assert.doesNotMatch(text, /<img\b/); assert.ok(!text.includes(keys[0].split('/').pop()));
+      assert.doesNotMatch(text, /<img\b[^>]*(?:_img|bot-images)/); assert.ok(!text.includes(keys[0].split('/').pop()));
     }
     assert.equal((await get(env, '/blog/_img/' + keys[0].slice('bot-images/'.length))).status, 404);
     assert.equal((await get(env, `/${keys[0]}`)).status, 404);

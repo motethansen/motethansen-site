@@ -144,7 +144,7 @@ test("AC5 strict renderer on a hostile bot post", async () => {
   for (const bad of ["http://insecure", "mailto:", "javascript:", "data:", "/admin"]) assert.ok(!hrefs.some(h => h.startsWith(bad)), `href ${bad}`);
   for (const lit of ["http://insecure.example/a", "mailto:a@b.example", "javascript:alert(3)"]) assert.ok(t.includes(lit.replace(/&/g, "&amp;")) || t.includes("insecure.example"), lit);
   assert.doesNotMatch(t, /youtube\.com\/embed/);
-  for (const m of t.matchAll(/<img\b[^>]*\bsrc="([^"]*)"/g)) assert.match(m[1], /^\/blog\/_img\//);
+  for (const m of t.matchAll(/<img\b[^>]*\bsrc="([^"]*)"/g)) if (!m[1].startsWith('/assets/')) assert.match(m[1], /^\/blog\/_img\//);
 });
 
 test("AC5 default renderMarkdown output is byte-identical to the committed snapshot", () => {

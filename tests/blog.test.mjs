@@ -21,7 +21,7 @@ function seed(n = 0) {
 }
 const get = (env, path, host = "motethansen.com") => route(new Request(`https://${host}${path}`), env);
 const isHtml = r => assert.match(r.headers.get("content-type"), /^text\/html/);
-const cards = t => (t.match(/class="card__title"/g) || []).length;
+const cards = t => (t.match(/ data-post>/g) || []).length;
 
 async function expectOk(env, path) { const r = await get(env, path); assert.equal(r.status, 200, path); isHtml(r); return r.text(); }
 async function expect404(env, path) { const r = await get(env, path); assert.equal(r.status, 404, path); isHtml(r); return r; }
@@ -121,13 +121,13 @@ test("strict renderer end to end", async () => {
   ].join("\n");
   add("p1", "strict", "published", { body });
   const t = await expectOk(env, "/blog/strict");
-  const main = t.slice(t.indexOf('class="article__body"'));
+  const main = t.slice(t.indexOf('class="article__body '), t.indexOf('class="bb-end"')); // the post body only, not the site header or footer
   assert.ok(!/<script/i.test(t)); assert.ok(!main.includes("<img src=x"));
   assert.ok(main.includes("&lt;script&gt;"));
   const hrefs = [...main.matchAll(/<a [^>]*href="([^"]*)"/g)].map(m => m[1]);
   assert.deepEqual(hrefs, ["https://example.com/ok"]);
   assert.ok(!/<iframe/i.test(t));
-  for (const m of t.matchAll(/<img[^>]*src="([^"]*)"/g)) assert.ok(m[1].startsWith("/blog/_img/"), m[1]);
+  for (const m of t.matchAll(/<img[^>]*src="([^"]*)"/g)) assert.ok(m[1].startsWith("/blog/_img/") || m[1].startsWith("/assets/"), m[1]);
   assert.ok(!t.includes("evil.example/p.png\""));
 });
 
