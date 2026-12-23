@@ -3,6 +3,8 @@ main = "src/index.js"
 compatibility_date = "2024-09-23"
 # Reached only through service bindings from motethansen.com (and vizneo.com): no public workers.dev URL.
 workers_dev = false
+# Leave variables set in the Cloudflare dashboard (the MOLBOT_S3_* values) alone on deploy; they are kept out of this public repo.
+keep_vars = true
 
 # Bot-blog ingest (docs/bot-blog.md section 9): every 6 hours, UTC.
 [triggers]
