@@ -91,6 +91,6 @@ content-type: text/html; charset=utf-8
       </div>
     </li></ul>
   </div></main>
-  <footer class="vf"><div class="wrap">&copy; 2026 Vizneo · <a href="/">vizneo.com</a></div></footer>
+  <footer class="vf"><div class="wrap">&copy; 2026 Vizneo · <a href="/">vizneo.com</a> · <a href="/ai-team">Meet the AI team</a></div></footer>
 </body>
 </html>

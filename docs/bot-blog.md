@@ -526,3 +526,23 @@ The same service, tables, admin and rules, with these differences. Nothing here 
   molbot's liveness check looks for exactly that text. An owner post (post.v2) shows the feed's author label and no AI chip, as in section 3.
 - **Reading column.** `--measure` is 40rem on vizneo.com (42rem on motethansen.com).
 - Not done here: nothing writes to the feed, and nothing on vizneo.com publishes without the owner pressing Publish.
+
+## 15. The AI team on vizneo.com (VZ-027)
+
+vizneo.com shows who signed a post. Only vizneo.com: motethansen.com's pages are byte-for-byte what they were (`THEMES.vizneo.team`).
+
+- **The roster** is `workers/articles/src/ai-team.js`, a copy of a few fields of the shared `characters.json` (slug, name, author labels, label shown, alt text).
+  The profile pages, the pictures and the full file are in the `vizneowebsite` repo (`/ai-team/<slug>`, `/brand/virtual-team/<slug>/avatar-v1.webp`, `docs/ai-team.md`).
+  Change the shared file first, then both copies. Run the drift test with `AI_TEAM_JSON=<path to characters.json> node --test tests/vz-027-ai-team-links.test.mjs`.
+- **Who signed a post** (`characterOf`): post.v2 with `authorship.kind` "bot": `authorship.name` equals the character's `name`. post.v1 (no authorship):
+  `author_label` equals one of the character's labels, exactly. An owner post never has a character. No match: nothing is guessed.
+- **What is shown** on the list (featured post and earlier posts) and on every post page: a small picture plus the character's label, both one link to
+  `/ai-team/<slug>`. The character, the label and the picture come only from the roster, never from the post. No match: the site's own label ("an AI writer"),
+  no link, no picture; an owner post shows the label its owner sent, plain, with no AI chip. The AI chip ("Written by AI"), the disclaimer and the numbered sources
+  stay on every AI post. Chef Nova's label is the version without alcohol (visitors in Thailand). The picture's alt text is empty because the label next to it names the character.
+- **The top of `/blog`** (page 1 only, also when there are no posts) has a "Meet the AI team" block: six faces from the roster and a link to `/ai-team`.
+  The footer of every vizneo.com page drawn here links to `/ai-team`. Nothing is added to the main menu.
+- **`GET /blog/_author/<slug>.json`** (vizneo.com only; any other host, an unknown character or any other path is 404): `{"posts":[{slug,title,published_at}]}`,
+  the five newest *published* posts of this site by that character, by the same two rules. The vizneowebsite Worker calls it through the service binding to
+  list "Posts by <name>" on a profile, and treats the answer as untrusted. molbot's contract and schemas are not touched, and nothing is migrated.
+- **Deploy order:** vizneowebsite first (the profile pages), then this service (the links point at them). Until this service is deployed, profiles simply show no posts.

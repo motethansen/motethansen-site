@@ -9,6 +9,7 @@ import { PAGE_SIZE, parsePageParam, computePager, decidePageAction, renderPagerH
 import { renderMarkdown } from "./render.js";
 import { esc } from "./templates.js";
 import { LAYOUTS, vizneoHeader, vizneoFooter } from "./layouts.js";
+import { AI_TEAM, BLOG_FACES, characterBySlug, characterOf, profileHref, avatarSrc } from "./ai-team.js";
 
 export const AI_LABEL = "Written by AI";
 export const AUTHOR_LABEL = "molbot, an AI writer";
@@ -16,7 +17,8 @@ export const DISCLAIMER = "This post was drafted by an AI bot and reviewed by th
 export const BLOG_SITES = ["motethansen", "vizneo"];
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const RESERVED = new Set(["page", "_img"]);
+const RESERVED = new Set(["page", "_img", "_author"]);
+const AUTHOR_RE = /^\/blog\/_author\/([a-z0-9-]{1,40})\.json$/;
 const IMG_RE = /^\/blog\/_img\/([0-9a-f]{16})\/([0-9a-f]{64})\.png$/;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const CACHE = "public, max-age=60, s-maxage=120";
@@ -156,6 +158,19 @@ const vizneoCss = `
 .pager a:hover{border-color:var(--color-navy);color:var(--color-navy)}
 .bb :focus-visible{outline-color:#2563eb}
 .vh nav a[aria-current]{color:var(--navy);font-weight:600}
+.bb-team{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1.2rem 2rem;margin:0 0 3rem;padding:1.2rem 1.4rem;border:1px solid var(--color-border);border-radius:16px;background:#fff}
+.bb-team h2{font-family:var(--serif);font-size:1.25rem;font-weight:600;color:var(--color-navy)}
+.bb-team p{margin-top:.25rem;font-size:.95rem;color:var(--color-text-muted)}
+.bb-team__all{display:inline-block;margin-top:.5rem;font-weight:600;font-size:.95rem;color:var(--color-navy)}
+.bb-team__faces{list-style:none;display:flex;flex-wrap:wrap;gap:.5rem;margin:0;padding:0}
+.bb-team__faces a{display:block;border-radius:50%}
+.bb-team__faces img,.author-avatar{display:block;border-radius:50%;background:var(--color-bg-alt);object-fit:cover}
+.bb-team__faces img{width:56px;height:56px}
+.bb-author{margin-top:.8rem;font-size:.92rem;color:var(--color-text-soft)}
+.author-link{display:inline-flex;align-items:center;gap:.5rem;text-decoration:none}
+.author-link:hover .author-label{text-decoration:underline;text-underline-offset:.2em}
+.author-avatar{width:28px;height:28px;flex:none}
+@media (max-width:520px){.bb-team{padding:1rem}}
 `;
 
 const THEMES = {
@@ -196,6 +211,7 @@ const THEMES = {
     read: "Read post",
     back: "← Blog",
     notFoundText: 'That page does not exist. <a href="/blog">Back to the blog</a>',
+    team: true,   // shows the AI team: author avatars and links, the "Meet the AI team" block, /blog/_author/<slug>.json (VZ-027)
     authorLabel: "an AI writer",
     disclaimer: "This post was written by an AI and read by the site owner before it was published. It is general information, not advice.",
     ownerDisclaimerFallback: "",
@@ -239,6 +255,32 @@ const thumbUrl = key => {
 const when = r => (r.first_published_at
   ? `<time class="bb-meta" datetime="${new Date(r.first_published_at * 1000).toISOString()}">${esc(dateLong(r.first_published_at))}</time>` : "");
 
+// vizneo.com (t.team): the author as a small picture plus label, both linking to the character's profile on this site. The character, the
+// picture and the label shown come only from ai-team.js, found by characterOf(); the post's own text is only ever shown escaped, as plain
+// text. An owner post never gets a character, a picture or an AI chip. No match: the label as plain text, no link, no picture. Never guessed.
+function authorHtml(t, r, { lazy = false } = {}) {
+  const c = r.src_authorship_kind === "owner" ? null : characterOf(r);
+  if (c) {
+    return `<a class="author-link" href="${esc(profileHref(c))}"><img class="author-avatar" src="${esc(avatarSrc(c))}" alt="" width="512" height="512"${lazy ? ' loading="lazy"' : ""} decoding="async"><span class="author-label">${esc(c.show)}</span></a>`;
+  }
+  // An owner post shows the label its owner sent. A bot or v1 post without a match shows this site's own label, as before: the feed's
+  // own wording (which may name the tool that wrote it) is never shown for an AI post.
+  const label = r.src_authorship_kind === "owner" ? r.src_author_label : t.authorLabel;
+  return label ? `<span class="author-label">${esc(label)}</span>` : "";
+}
+const authorLine = (t, r, opts) => (t.team && authorHtml(t, r, opts) ? `<p class="bb-author">${authorHtml(t, r, opts)}</p>` : "");
+
+// The few faces at the top of the list, with the way to the whole team.
+function teamBlock(t) {
+  if (!t.team) return "";
+  const faces = BLOG_FACES.map(characterBySlug).filter(Boolean).map(c =>
+    `<li><a href="${esc(profileHref(c))}"><img src="${esc(avatarSrc(c))}" alt="${esc(c.alt)}" width="512" height="512" loading="lazy" decoding="async"></a></li>`).join("");
+  return `<aside class="bb-team" aria-labelledby="bb-team-h">
+      <div><h2 id="bb-team-h">Meet the AI team</h2><p>The cartoon AI agents behind our blog and products.</p><a class="bb-team__all" href="/ai-team">See all ${AI_TEAM.length} characters</a></div>
+      <ul class="bb-team__faces">${faces}</ul>
+    </aside>`;
+}
+
 function featureHtml(t, r) {
   const img = thumbUrl(r.image_key);
   const href = esc(slugHref(r.slug));
@@ -248,18 +290,20 @@ function featureHtml(t, r) {
         ${when(r)}
         <h2 class="bb-feature__title"><a href="${href}">${esc(r.title)}</a></h2>
         ${r.summary ? `<p class="bb-summary">${esc(r.summary)}</p>` : ""}
+        ${authorLine(t, r)}
         <a class="bb-read" href="${href}">${esc(t.read)}</a>
       </div>
     </article>`;
 }
 
-function itemHtml(r) {
+function itemHtml(t, r) {
   const img = thumbUrl(r.image_key);
   return `<li class="bb-item" data-post>
       ${when(r) || '<span class="bb-meta"></span>'}
       <div>
         <h2><a href="${esc(slugHref(r.slug))}">${esc(r.title)}</a></h2>
         ${r.summary ? `<p class="bb-summary">${esc(r.summary)}</p>` : ""}
+        ${authorLine(t, r, { lazy: true })}
       </div>
       ${img ? `<a class="bb-thumb" href="${esc(slugHref(r.slug))}" tabindex="-1" aria-hidden="true"><img src="${esc(img)}" alt="" width="1200" height="630" loading="lazy" decoding="async"></a>` : ""}
     </li>`;
@@ -274,8 +318,9 @@ async function listPage(t, pager, rows, basePath) {
       <p class="bb-lede">${esc(t.lede)}</p>
       <p class="bb-note"><span class="ai-label">${esc(AI_LABEL)}</span><span>${esc(t.note)}</span></p>
     </header>
+    ${pager.page === 1 ? teamBlock(t) : ""}
     ${rows.length ? `${featured ? featureHtml(t, featured) : ""}
-    ${rest.length ? `${featured ? '<h2 class="bb-earlier">Earlier posts</h2>' : ""}<ol class="bb-list">${rest.map(itemHtml).join("")}</ol>` : ""}
+    ${rest.length ? `${featured ? '<h2 class="bb-earlier">Earlier posts</h2>' : ""}<ol class="bb-list">${rest.map(r => itemHtml(t, r)).join("")}</ol>` : ""}
     ${renderPagerHtml({ pager, basePath, escapeHtml: esc })}` : `<p class="bb-empty">${esc(t.empty)}</p>`}
   </div>`;
   const canonical = pager.page === 1 ? `${t.origin}/blog` : `${t.origin}/blog/page/${pager.page}`;
@@ -287,7 +332,7 @@ async function fetchRows(db, page, site) {
   if (!BLOG_SITES.includes(site) || !Object.hasOwn(THEMES, site)) throw new Error("unknown blog site");
   const offset = (page - 1) * PAGE_SIZE;
   const { results } = await db.prepare(
-    "SELECT p.molbot_id, p.slug, p.title, p.summary, p.first_published_at, " +
+    "SELECT p.molbot_id, p.slug, p.title, p.summary, p.first_published_at, p.src_authorship_kind, p.src_author_name, p.src_author_label, " +
     "(SELECT i.key FROM bot_images i WHERE i.molbot_id = p.molbot_id AND i.status = 'published' AND i.key IS NOT NULL LIMIT 1) AS image_key " +
     "FROM bot_posts p WHERE p.status = 'published' AND p.site = '" + site + "' " +
     "ORDER BY p.first_published_at DESC, p.molbot_id DESC LIMIT ? OFFSET ?").bind(PAGE_SIZE + 1, offset).all();
@@ -325,6 +370,22 @@ async function serveImage(env, t, site, path, method) {
   return new Response(method === "HEAD" ? null : obj.body, {
     headers: { "Content-Type": type, "Cache-Control": CACHE, ...t.safe },
   });
+}
+
+// /blog/_author/<slug>.json: the five newest published posts of this site signed by one character, for the profile page on vizneo.com
+// (the site's Worker reads it through the service binding and treats it as untrusted). Only published posts of this site; the same rules
+// as characterOf(): a bot post by name, a v1 post by exact label. Only the slug, title and date leave here.
+async function serveAuthorPosts(env, t, site, path) {
+  const m = path.match(AUTHOR_RE);
+  const c = m && characterBySlug(m[1]);
+  if (!c) return notFound(t);
+  const marks = c.labels.map(() => "?").join(",");
+  const { results } = await env.DB.prepare(
+    "SELECT p.slug, p.title, p.first_published_at FROM bot_posts p WHERE p.status = 'published' AND p.site = ? AND p.first_published_at IS NOT NULL AND " +
+    `((p.src_authorship_kind = 'bot' AND p.src_author_name = ?) OR (p.src_authorship_kind IS NULL AND p.src_author_label IN (${marks}))) ` +
+    "ORDER BY p.first_published_at DESC, p.molbot_id DESC LIMIT 5").bind(site, c.name, ...c.labels).all();
+  const posts = results.map(r => ({ slug: r.slug, title: r.title, published_at: new Date(r.first_published_at * 1000).toISOString().slice(0, 10) }));
+  return new Response(JSON.stringify({ posts }), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": CACHE, ...t.safe } });
 }
 
 function sourcesHtml(raw) {
@@ -367,7 +428,9 @@ function bylineHtml(t, p) {
     const editor = p.src_editor_label ? `<span class="editor-label">${esc(p.src_editor_label)}</span>` : "";
     return `<p class="article__meta bb-byline"><span class="author-label">${esc(p.src_author_label)}</span>${editor}${date}</p>`;
   }
-  return `<p class="article__meta bb-byline"><span class="ai-label">${esc(AI_LABEL)}</span><span class="author-label">${esc(t.authorLabel)}</span>${date}</p>`;
+  // vizneo.com: the signing character's picture and profile link, or the post's own label as plain text (authorHtml).
+  const author = t.team ? authorHtml(t, p) : `<span class="author-label">${esc(t.authorLabel)}</span>`;
+  return `<p class="article__meta bb-byline"><span class="ai-label">${esc(AI_LABEL)}</span>${author}${date}</p>`;
 }
 
 // An owner post shows its own disclaimer. When it has none, motethansen.com keeps showing its standard line (unchanged); vizneo.com
@@ -409,6 +472,7 @@ export async function blogRoute(request, env, path, site = "motethansen") {
     return serveList(env, t, site, m[1]);
   }
   if (path.startsWith("/blog/_img/")) return serveImage(env, t, site, path, method);
+  if (path.startsWith("/blog/_author/")) return t.team ? serveAuthorPosts(env, t, site, path) : notFound(t);
   m = path.match(/^\/blog\/([^/]+?)\/?$/);
   if (!m) return notFound(t);
   let slug;
