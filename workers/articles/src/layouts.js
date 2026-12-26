@@ -58,7 +58,7 @@ export const vizneoHeader = current => `<header class="vh"><div class="wrap">
     <a class="vh__brand" href="/"><img src="/vizneo_shape_logo_color.svg" alt="" width="32" height="32"><span>Vizneo</span></a>
     <nav aria-label="Primary"><a href="/#about">About</a><a href="/#services">Services</a><a href="/#product">Product</a><a href="/writing/">Writing</a><a href="/blog"${current === "blog" ? ' aria-current="page"' : ""}>Blog</a><a href="/#contact">Contact</a></nav>
   </div></header>`;
-export const vizneoFooter = year => `<footer class="vf"><div class="wrap">&copy; ${year} Vizneo · <a href="/">vizneo.com</a></div></footer>`;
+export const vizneoFooter = year => `<footer class="vf"><div class="wrap">&copy; ${year} Vizneo · <a href="/">vizneo.com</a> · <a href="/ai-team">Meet the AI team</a></div></footer>`;
 
 // vizneo.com is a Vite/React SPA with hashed asset names, so pages rendered here carry their own small stylesheet
 // (same palette and fonts as the site's 404 page) and need only the logo from the site's assets.
