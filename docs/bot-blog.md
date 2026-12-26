@@ -532,7 +532,7 @@ The same service, tables, admin and rules, with these differences. Nothing here 
 vizneo.com shows who signed a post. Only vizneo.com: motethansen.com's pages are byte-for-byte what they were (`THEMES.vizneo.team`).
 
 - **The roster** is `workers/articles/src/ai-team.js`, a copy of a few fields of the shared `characters.json` (slug, name, author labels, label shown, alt text).
-  The profile pages, the pictures and the full file are in the `vizneowebsite` repo (`/ai-team/<slug>`, `/brand/virtual-team/<slug>/avatar-v1.webp`, `docs/ai-team.md`).
+  The profile pages, the pictures and the full file are in the `vizneowebsite` repo (`/ai-team/<slug>`, `https://cdn.vizneo.com/ai-team/<slug>/avatar-v1.webp`, `docs/ai-team.md`).
   Change the shared file first, then both copies. Run the drift test with `AI_TEAM_JSON=<path to characters.json> node --test tests/vz-027-ai-team-links.test.mjs`.
 - **Who signed a post** (`characterOf`): post.v2 with `authorship.kind` "bot": `authorship.name` equals the character's `name`. post.v1 (no authorship):
   `author_label` equals one of the character's labels, exactly. An owner post never has a character. No match: nothing is guessed.

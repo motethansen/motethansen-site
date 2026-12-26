@@ -5,7 +5,7 @@
  * profile pages live in the vizneowebsite repo (src/data/characters.json, /ai-team/<slug>). When the file changes, change this list too:
  * an author label must match exactly, or the link on the blog stops appearing (and the post shows its label as plain text).
  *
- *   slug    the profile is /ai-team/<slug> and the pictures are /brand/virtual-team/<slug>/avatar-v1.webp on vizneo.com
+ *   slug    the profile is /ai-team/<slug>; the picture is https://cdn.vizneo.com/ai-team/<slug>/avatar-v1.webp (the "urls" in characters.json)
  *   name    matches post.v2 authorship.name for a post of kind "bot"
  *   labels  match a post.v1 author_label exactly (a v1 post has no authorship)
  *   show    the label shown next to the picture (the version without alcohol for Chef Nova: vizneo.com has visitors in Thailand)
@@ -31,7 +31,7 @@ export const AI_TEAM = [
   { slug: "pip", name: "Pip", show: "Pip, AI personal assistant", labels: ["Pip, AI personal assistant"], alt: "Pip, AI personal assistant: cartoon portrait of a man in a red jacket and bow tie, carrying a coffee tray" },
   { slug: "alma", name: "Alma", show: "Alma, AI planner", labels: ["Alma, AI planner"], alt: "Alma, AI planner: cartoon portrait of a woman with long silver hair, looking ahead with a map" },
   { slug: "linnea", name: "Linnea", show: "Linnea, AI knowledge keeper", labels: ["Linnea, AI knowledge keeper"], alt: "Linnea, AI knowledge keeper: cartoon portrait of a woman with a blonde crown braid, joining two cards with red thread" },
-  { slug: "chef-nova", name: "Chef Nova", show: "Chef Nova, WineDragons' AI chef", labels: ["Chef Nova, WineDragons' AI chef-sommelier", "Chef Nova, WineDragons' AI chef"], alt: "Chef Nova, AI chef-sommelier: cartoon portrait of a woman with dark curls and a silver streak in a burgundy chef jacket, holding a cup of coffee" },
+  { slug: "chef-nova", name: "Chef Nova", show: "Chef Nova, WineDragons' AI chef", labels: ["Chef Nova, WineDragons' AI chef-sommelier", "Chef Nova, WineDragons' AI chef"], alt: "Chef Nova, AI chef: cartoon portrait of a woman with dark curls and a silver streak in a burgundy chef jacket, holding a cup of coffee" },
   { slug: "marlo", name: "Marlo", show: "Marlo, AI budget assistant", labels: ["Marlo, AI budget assistant"], alt: "Marlo, AI budget assistant: cartoon portrait of a man with curly hair in a teal jacket, beside a small easel" },
   { slug: "rook", name: "Rook", show: "Rook, AI simulation guide", labels: ["Rook, AI simulation guide"], alt: "Rook, AI simulation guide: cartoon portrait of a man with white temples in a dark green jacket, holding a chess rook" },
   { slug: "thea", name: "Thea", show: "Thea, AI teaching assistant", labels: ["Thea, AI teaching assistant"], alt: "Thea, AI teaching assistant: cartoon portrait of a woman with a black bob and round glasses, holding folders" },
@@ -57,7 +57,9 @@ export function characterOf(row) {
 }
 
 export const profileHref = c => `/ai-team/${c.slug}`;
-export const avatarSrc = c => `/brand/virtual-team/${c.slug}/avatar-v1.webp`;
+// Pictures are on the public CDN (Wasabi behind Cloudflare), never stored with the site. Only this host may serve images on vizneo.com blog pages.
+export const PICTURE_HOST = "https://cdn.vizneo.com";
+export const avatarSrc = c => `${PICTURE_HOST}/ai-team/${c.slug}/avatar-v1.webp`;
 
 // The few faces shown at the top of /blog.
 export const BLOG_FACES = ["juno", "molly", "quill", "cleo", "pip", "penny"];

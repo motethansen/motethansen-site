@@ -9,7 +9,7 @@ import { PAGE_SIZE, parsePageParam, computePager, decidePageAction, renderPagerH
 import { renderMarkdown } from "./render.js";
 import { esc } from "./templates.js";
 import { LAYOUTS, vizneoHeader, vizneoFooter } from "./layouts.js";
-import { AI_TEAM, BLOG_FACES, characterBySlug, characterOf, profileHref, avatarSrc } from "./ai-team.js";
+import { AI_TEAM, BLOG_FACES, PICTURE_HOST, characterBySlug, characterOf, profileHref, avatarSrc } from "./ai-team.js";
 
 export const AI_LABEL = "Written by AI";
 export const AUTHOR_LABEL = "molbot, an AI writer";
@@ -23,8 +23,8 @@ const IMG_RE = /^\/blog\/_img\/([0-9a-f]{16})\/([0-9a-f]{64})\.png$/;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const CACHE = "public, max-age=60, s-maxage=120";
 
-// No script-src: nothing on a blog page can run script. The default CSP is motethansen.com's; vizneo.com also needs its web fonts.
-const cspFor = extra => `default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'${extra.style || ""}; ${extra.font ? `font-src ${extra.font}; ` : ""}frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+// No script-src: nothing on a blog page can run script. The default CSP is motethansen.com's; vizneo.com also needs its web fonts and the AI team pictures from cdn.vizneo.com.
+const cspFor = extra => `default-src 'none'; img-src 'self'${extra.img || ""}; style-src 'self' 'unsafe-inline'${extra.style || ""}; ${extra.font ? `font-src ${extra.font}; ` : ""}frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 const safeFor = extra => ({ "Content-Security-Policy": cspFor(extra), "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
 
 const html = (t, body, status = 200, extra = {}) => new Response(body, {
@@ -198,7 +198,7 @@ const THEMES = {
   vizneo: {
     origin: "https://vizneo.com",
     name: "Vizneo",
-    safe: safeFor({ style: " https://fonts.googleapis.com", font: "https://fonts.gstatic.com" }),
+    safe: safeFor({ style: " https://fonts.googleapis.com", font: "https://fonts.gstatic.com", img: ` ${PICTURE_HOST}` }),
     head: LAYOUTS.vizneo.headExtra,
     css: CSS + vizneoCss,
     nav: vizneoHeader("blog"),

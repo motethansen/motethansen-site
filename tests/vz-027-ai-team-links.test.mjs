@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { route } from "../workers/articles/src/index.js";
-import { AI_TEAM, BLOG_FACES, characterBySlug, characterOf } from "../workers/articles/src/ai-team.js";
+import { AI_TEAM, BLOG_FACES, avatarSrc, characterBySlug, characterOf } from "../workers/articles/src/ai-team.js";
 import { makeEnv } from "./helpers.mjs";
 
 const VIZ = "vizneo.com", MOTE = "motethansen.com";
@@ -43,7 +43,7 @@ test("the roster matches the shared characters.json, when that file is at hand (
   assert.deepEqual(file.map(c => c.slug), AI_TEAM.map(c => c.slug));
   for (const c of file) {
     const mine = characterBySlug(c.slug);
-    assert.equal(mine.name, c.name, c.slug); assert.equal(mine.alt, c.alt, c.slug);
+    assert.equal(mine.name, c.name, c.slug); assert.equal(mine.alt, c.alt_no_alcohol ?? c.alt, c.slug);
     assert.deepEqual(mine.labels, [c.author_label, ...(c.author_label_no_alcohol ? [c.author_label_no_alcohol] : [])], c.slug);
     assert.equal(mine.show, c.author_label_no_alcohol || c.author_label, c.slug);
   }
@@ -65,7 +65,7 @@ test("post page, v2 bot post: the character's picture and label link to the prof
   add("a-post", { kind: "bot", name: "Juno", label: "Juno, AI orchestrator" });
   const { r, t } = await text(env, "/blog/a-post");
   assert.equal(r.status, 200);
-  assert.ok(t.includes(`<span class="ai-label">Written by AI</span>${link("juno")}<img class="author-avatar" src="/brand/virtual-team/juno/avatar-v1.webp" alt="" width="512" height="512" decoding="async"><span class="author-label">Juno, AI orchestrator</span></a>`));
+  assert.ok(t.includes(`<span class="ai-label">Written by AI</span>${link("juno")}<img class="author-avatar" src="https://cdn.vizneo.com/ai-team/juno/avatar-v1.webp" alt="" width="512" height="512" decoding="async"><span class="author-label">Juno, AI orchestrator</span></a>`));
   assert.match(t, /read by the site owner before it was published/);
   assert.match(t, /<section class="sources"><h2>Sources<\/h2><ol>/);
   assert.match(t, /← Blog/); assert.match(t, /← All posts/);
@@ -139,7 +139,7 @@ test("list: the featured post and the earlier posts show their authors; the team
   assert.ok(t.indexOf('class="bb-team"') > t.indexOf("</header>") && t.indexOf('class="bb-team"') < t.indexOf("bb-feature"));
   assert.match(t, /<h2 id="bb-team-h">Meet the AI team<\/h2>/);
   assert.match(t, /<a class="bb-team__all" href="\/ai-team">See all 22 characters<\/a>/);
-  for (const s of BLOG_FACES) assert.ok(t.includes(`<li><a href="/ai-team/${s}"><img src="/brand/virtual-team/${s}/avatar-v1.webp" alt="`), s);
+  for (const s of BLOG_FACES) assert.ok(t.includes(`<li><a href="/ai-team/${s}"><img src="https://cdn.vizneo.com/ai-team/${s}/avatar-v1.webp" alt="`), s);
   assert.equal((t.match(/class="bb-team__faces"/g) ?? []).length, 1);
   ({ t } = await text(env, "/blog/page/2"));
   assert.doesNotMatch(t, /bb-team/); assert.match(t, /author-link/);
@@ -150,7 +150,8 @@ test("list: the team block is also on the empty page, and there is no script or 
   const { r, t } = await text(env, "/blog");
   assert.match(t, /bb-team/); assert.match(t, /No posts yet/);
   const csp = r.headers.get("content-security-policy");
-  assert.match(csp, /default-src 'none'/); assert.match(csp, /img-src 'self'/); assert.doesNotMatch(csp, /script-src/);
+  assert.match(csp, /default-src 'none'/); assert.match(csp, /img-src 'self' https:\/\/cdn\.vizneo\.com;/); assert.doesNotMatch(csp, /script-src/);
+  assert.doesNotMatch(csp, /img-src[^;]*(\*|https:(?!\/))/, "pictures from cdn.vizneo.com only");
   assert.doesNotMatch(t, /<script/i);
 });
 
@@ -164,6 +165,8 @@ test("motethansen.com's blog is unchanged: no author links, no team block, no au
   }
   assert.ok((await text(env, "/blog/mh-post", MOTE)).t.includes("molbot, an AI writer"));
   assert.equal((await text(env, "/blog/_author/juno.json", MOTE)).r.status, 404);
+  // The picture host is allowed on vizneo.com blog pages only: motethansen.com keeps img-src 'self'.
+  assert.match((await text(env, "/blog", MOTE)).r.headers.get("content-security-policy"), /img-src 'self';/);
 });
 
 test("/blog/_author/<slug>.json: the five newest published posts of this site by that character, only slug, title and date", async () => {
@@ -204,4 +207,10 @@ test("the footer of vizneo.com's pages links to the AI team; the main menu does 
     const nav = t.slice(t.indexOf("<header"), t.indexOf("</header>"));
     assert.doesNotMatch(nav, /ai-team/, path);
   }
+});
+
+test("Chef Nova's picture alt text has no wine words, and every picture is on cdn.vizneo.com", () => {
+  const nova = AI_TEAM.find(c => c.slug === "chef-nova");
+  assert.ok(!/sommelier|wine|alcohol/i.test(nova.alt), nova.alt);
+  for (const c of AI_TEAM) assert.equal(avatarSrc(c), `https://cdn.vizneo.com/ai-team/${c.slug}/avatar-v1.webp`);
 });
