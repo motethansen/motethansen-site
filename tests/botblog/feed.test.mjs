@@ -74,7 +74,11 @@ test('index failures are incomplete with a typed error and no entries', async ()
 });
 
 test('a hung request times out as a typed error', async () => {
-  const f = (url, init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted'))));
+  // The 10 ms timer can fire before fetch is called, and then 'abort' never fires again.
+  const f = (url, init) => new Promise((_, rej) => {
+    if (init.signal.aborted) return rej(init.signal.reason);
+    init.signal.addEventListener('abort', () => rej(init.signal.reason));
+  });
   const r = await getIndex(env, { fetch: f, timeoutMs: 10 });
   assert.deepEqual([r.complete, r.error.type], [false, 'timeout']);
 });
