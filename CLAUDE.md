@@ -22,7 +22,7 @@ functions/              Pages Functions
 shared/                 admin-core.js (sessions, credentials, throttle), admin-http.js (cookies, origin check), health-core.js
 workers/articles/       THE SERVICE (see below): src/, admin-ui/ (editor page), migrations/, wrangler.toml
 scripts/substack_sync.py  Substack pull, every 10 minutes (runs on the thinkpad)
-tests/                  node --test (needs `npm install` in workers/articles/ for markdown-it); scripts/test_substack_sync.py (pytest)
+tests/                  Node tests; Python tests are scripts/test_*.py (pytest). Run all with `bash scripts/ci.sh`
 wrangler.toml           Pages config: KV SITE_KV, service binding ARTICLES
 deploy.sh               manual deploy: articles service (+ D1 migrations) -> Pages -> verify
 ```
@@ -69,7 +69,18 @@ Pages serves the **home page with 200 for unknown paths** (no 404.html), so catc
 Python `urllib` with its default User-Agent gets 403 from Cloudflare here; always send a browser-like UA to the site's own endpoints.
 
 ## Tests
-`node --test tests/` (62 incl. security rules; mutation-check new ones) and `python -m pytest scripts` (6; pyenv 3.10.13 has pytest). UI behaviour needs a real browser:
+`bash scripts/ci.sh` runs every check: each `*.test.mjs` under `tests/` (subfolders included) and `python3 -m pytest` on `scripts/`.
+The repository uses no GitHub Actions; do not add `.github/workflows`.
+
+Install the dependencies first (Node 22.13 or later is required):
+```bash
+(cd workers/articles && npm install)
+npm install -g wrangler
+python3 -m pip install pytest
+```
+Every pull request must include the script's `ci:` result lines in its description. Mutation-check new tests of security rules.
+
+UI behaviour needs a real browser:
 pyenv 3.10.13 Playwright with `executable_path` of a cached `chromium_headless_shell`; the admin CSP forbids string `wait_for_function`
 (poll instead); mint a short-lived session cookie with `signSession` rather than typing the password; macOS `End` scrolls, use Meta+ArrowDown.
 

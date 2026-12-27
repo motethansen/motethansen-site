@@ -75,7 +75,7 @@ tap_count() {
 
 if [ -n "$node_missing" ]; then
   node_ok=0
-  node_line="ci: node fail (not run: missing $node_missing)"
+  node_line="ci: node fail (pass=0 fail=0 skipped=0; not run: missing $node_missing)"
 else
   files=()
   while IFS= read -r file; do
@@ -118,7 +118,7 @@ py_count() {
 
 if [ -n "$python_missing" ]; then
   python_ok=0
-  python_line="ci: python fail (not run: missing $python_missing)"
+  python_line="ci: python fail (pass=0 fail=0 skipped=0; not run: missing $python_missing)"
 else
   echo "== Python tests"
   PYTHONDONTWRITEBYTECODE=1 PY_COLORS=0 python3 -m pytest scripts -rs -p no:cacheprovider 2>&1 | tee "$log"
