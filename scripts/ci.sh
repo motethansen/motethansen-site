@@ -57,7 +57,8 @@ if ! python3 -c 'import pytest' >/dev/null 2>&1; then
 fi
 
 log=$(mktemp "${TMPDIR:-/tmp}/ci-log.XXXXXX") || exit 1
-trap 'rm -f "$log"' EXIT
+ran=$(mktemp "${TMPDIR:-/tmp}/ci-ran.XXXXXX") || exit 1
+trap 'rm -f "$log" "$ran"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -88,8 +89,27 @@ else
     echo "No Node test files found under tests/."
   else
     echo "== Node tests (${#files[@]} files)"
-    node --test --test-reporter=tap "${files[@]}" 2>&1 | tee "$log"
+    # Node 22 reads file arguments as glob patterns and silently drops one that
+    # matches nothing. "?" matches any one character, the literal one included.
+    patterns=()
+    for file in "${files[@]}"; do
+      patterns[${#patterns[@]}]=$(printf '%s\n' "$file" | sed 's/[][*?{}()\\]/?/g')
+    done
+
+    # Each test file runs in its own process; this preload records which started.
+    record="data:text/javascript,import{appendFileSync}from'node:fs';import{relative}from'node:path';"
+    record+="if(process.argv[1])appendFileSync(process.env.CI_RAN_LOG,relative(process.cwd(),process.argv[1])+'\\n')"
+
+    CI_RAN_LOG="$ran" node --import "$record" --test --test-reporter=tap "${patterns[@]}" 2>&1 | tee "$log"
     status=${PIPESTATUS[0]}
+
+    not_run=0
+    for file in "${files[@]}"; do
+      if ! grep -Fxq -- "$file" "$ran"; then
+        echo "Not run by Node: $file"
+        not_run=$(( not_run + 1 ))
+      fi
+    done
 
     pass=$(tap_count pass)
     fail=$(tap_count fail)
@@ -100,8 +120,10 @@ else
     skipped=${skipped:-0}
     skips=$(grep '# SKIP' "$log")
 
-    if [ "$status" -eq 0 ]; then node_ok=1; result=pass; else node_ok=0; result=fail; fi
-    node_line="ci: node $result (files=${#files[@]} pass=$pass fail=$fail skipped=$skipped)"
+    if [ "$status" -eq 0 ] && [ "$not_run" -eq 0 ]; then node_ok=1; result=pass; else node_ok=0; result=fail; fi
+    node_line="ci: node $result (files=${#files[@]} pass=$pass fail=$fail skipped=$skipped"
+    if [ "$not_run" -ne 0 ]; then node_line="$node_line; not run: $not_run files"; fi
+    node_line="$node_line)"
     total_pass=$(( total_pass + pass ))
     total_fail=$(( total_fail + fail ))
     total_skipped=$(( total_skipped + skipped ))

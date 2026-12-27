@@ -28,7 +28,7 @@ function writeSandboxFile(baseDir, relPath, content) {
   writeFileSync(full, content, 'utf8');
 }
 
-function makeSandbox({ nodeTests = {}, pyTests = {}, extraFiles = {} } = {}) {
+function makeSandbox({ nodeTests = {}, pyTests = {}, extraFiles = {}, linkDeps = true } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'mh037-ci-sandbox-'));
   mkdirSync(path.join(dir, 'scripts'), { recursive: true });
   mkdirSync(path.join(dir, 'tests'), { recursive: true });
@@ -42,7 +42,7 @@ function makeSandbox({ nodeTests = {}, pyTests = {}, extraFiles = {} } = {}) {
     if (existsSync(workersPkg)) {
       copyFileSync(workersPkg, path.join(dir, 'workers', 'articles', 'package.json'));
     }
-    if (existsSync(workersNodeModules)) {
+    if (linkDeps && existsSync(workersNodeModules)) {
       symlinkSync(workersNodeModules, path.join(dir, 'workers', 'articles', 'node_modules'));
     }
   }
@@ -282,7 +282,8 @@ test('AC2: exits non-zero when required tool node is missing from PATH', async (
         TMPDIR: process.env.TMPDIR || os.tmpdir(),
       },
     });
-    assert.notEqual(res.code, 0, `expected non-zero exit when node is missing\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    assert.equal(res.code, 1, `expected exit 1 when node is missing\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    assert.match(res.stdout, /^Missing tool: node \(/m);
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(binDir, { recursive: true, force: true });
@@ -307,10 +308,81 @@ test('AC2: exits non-zero when required Python tooling (python3/pytest) is missi
         TMPDIR: process.env.TMPDIR || os.tmpdir(),
       },
     });
-    assert.notEqual(res.code, 0, `expected non-zero exit when python3/pytest is missing\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    assert.equal(res.code, 1, `expected exit 1 when python3/pytest is missing\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    assert.match(res.stdout, /^Missing tool: python3 \(/m);
+    assert.match(res.stdout, /^Missing tool: pytest \(/m);
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(binDir, { recursive: true, force: true });
+  }
+});
+
+test('AC2: exits 1 and names wrangler when it is missing', async () => {
+  // No linked node_modules: ci.sh would find a locally installed wrangler there.
+  const dir = makeSandbox({
+    linkDeps: false,
+    nodeTests: { 'tests/ok.test.mjs': nodeTestRecording('tests/ok.test.mjs') },
+    pyTests: { 'scripts/test_ok.py': pyTestRecording('scripts/test_ok.py') },
+    extraFiles: { 'workers/articles/node_modules/markdown-it/package.json': '{}\n' },
+  });
+  const binDir = makeFilteredBinDir(/^wrangler/i);
+  try {
+    const res = await runCi(dir, {
+      env: {
+        PATH: binDir,
+        HOME: process.env.HOME || os.homedir(),
+        TMPDIR: process.env.TMPDIR || os.tmpdir(),
+      },
+    });
+    assert.equal(res.code, 1, `expected exit 1\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    assert.match(res.stdout, /^Missing tool: wrangler \(/m);
+    assert.doesNotMatch(res.stdout, /^Missing tool: markdown-it /m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(binDir, { recursive: true, force: true });
+  }
+});
+
+test('AC2: exits 1 and names markdown-it when workers/articles/node_modules is absent', async () => {
+  const dir = makeSandbox({
+    linkDeps: false,
+    nodeTests: { 'tests/ok.test.mjs': nodeTestRecording('tests/ok.test.mjs') },
+    pyTests: { 'scripts/test_ok.py': pyTestRecording('scripts/test_ok.py') },
+  });
+  try {
+    const res = await runCi(dir);
+    assert.equal(res.code, 1, `expected exit 1\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    assert.match(res.stdout, /^Missing tool: markdown-it \(/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('AC2 & AC4: runs test files whose names contain glob characters', async () => {
+  const names = ['tests/[id].test.mjs', 'tests/{a,b}.test.mjs', 'tests/{x}/q?*(1).test.mjs'];
+  const dir = makeSandbox({
+    nodeTests: {
+      'tests/ok.test.mjs': nodeTestRecording('tests/ok.test.mjs'),
+      ...Object.fromEntries(names.map((n) => [n, nodeTestRecording(n, { shouldPass: n !== 'tests/[id].test.mjs' })])),
+    },
+    pyTests: { 'scripts/test_ok.py': pyTestRecording('scripts/test_ok.py') },
+  });
+  const logFile = path.join(dir, 'executed.log');
+  try {
+    const res = await runCi(dir, {
+      env: {
+        PATH: process.env.PATH || '/usr/bin:/bin',
+        HOME: process.env.HOME || os.homedir(),
+        TMPDIR: process.env.TMPDIR || os.tmpdir(),
+        CI_TEST_LOG: logFile,
+      },
+    });
+    assert.equal(res.code, 1, `expected exit 1\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    const ran = new Set(readFileSync(logFile, 'utf8').trim().split('\n'));
+    for (const name of names) assert.ok(ran.has(name), `${name} must run\nstdout:\n${res.stdout}`);
+    assert.match(res.stdout, /^ci: node fail \(files=4 pass=3 fail=1 skipped=0\)$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
