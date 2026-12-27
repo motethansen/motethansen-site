@@ -93,7 +93,7 @@ posts). They are only added to the source hash for v2 posts, so existing v1 hash
 
 Rendering rule, on the post page (every field escaped):
 
-- `kind` bot (or any v1 post): the "Written by AI" chip and "molbot, an AI writer" (section 7), as before.
+- `kind` bot (or any v1 post): the "Written by AI" chip and "molbot, an AI writer" (section 7), as before. Exception: on motethansen.com post pages, a post signed by Molly, Tilda or Chef Nova shows that character's roster label as plain text in place of "molbot, an AI writer" (the rule is in section 15).
 - `kind` owner: the post's `author_label` (for example "Written by Test Owner") and **no AI chip**; when `editor_label` is present, a second quiet chip with it.
   The disclaimer shown is the post's own `disclaimer`, not the bot wording.
 
@@ -321,7 +321,7 @@ These strings are fixed. A post page shows all three, plus the post's title (the
 |---|---|
 | Disclaimer | "This post was drafted by an AI bot and reviewed by the site owner before publishing. It is context, not investment advice." |
 | AI label | "Written by AI" |
-| Author label | "molbot, an AI writer" |
+| Author label | "molbot, an AI writer" (except on motethansen.com post pages: a post signed by Molly, Tilda or Chef Nova shows that character's roster label as plain text instead; section 15) |
 
 The page uses these strings, not the feed's `ai_label`, `disclaimer` and `author_label`, which are kept in the snapshot only.
 Exception (post.v2, section 3): for a post whose `authorship.kind` is `owner`, the page shows the feed's `author_label`, its `disclaimer` and the optional
@@ -529,7 +529,15 @@ The same service, tables, admin and rules, with these differences. Nothing here 
 
 ## 15. The AI team on vizneo.com (VZ-027)
 
-vizneo.com shows who signed a post. Only vizneo.com: motethansen.com's pages are byte-for-byte what they were (`THEMES.vizneo.team`).
+vizneo.com shows who signed a post, with a picture and a profile link (`THEMES.vizneo.team`). Everything in this section is about
+vizneo.com, except the roster, the rule for who signed a post, and this one motethansen.com rule.
+
+**motethansen.com (MH-059, `THEMES.motethansen.bylineCharacters`).** On a post page only, when `characterOf` finds Molly, Tilda or Chef Nova,
+the byline is the "Written by AI" chip, then that character's roster label as plain text ("Molly, AI dispatcher", "Tilda, AI scrum master",
+"Chef Nova, WineDragons' AI chef", the version without alcohol for both of Chef Nova's v1 labels), then the date. It replaces
+"molbot, an AI writer". Anyone else, including the other characters of the roster, keeps "molbot, an AI writer"; a v2 bot post is matched by
+name only, never by its label. An owner post is as before. There is no link, no picture, no team block and no `/blog/_author` endpoint there, the
+list pages are unchanged, and the Content-Security-Policy stays `img-src 'self'`.
 
 - **The roster** is `workers/articles/src/ai-team.js`, a copy of a few fields of the shared `characters.json` (slug, name, author labels, label shown, alt text).
   The profile pages, the pictures and the full file are in the `vizneowebsite` repo (`/ai-team/<slug>`, `https://cdn.vizneo.com/ai-team/<slug>/avatar-v1.webp`, `docs/ai-team.md`).

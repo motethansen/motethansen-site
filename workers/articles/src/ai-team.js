@@ -1,5 +1,7 @@
 /**
  * The AI team of vizneo.com, as the blog needs it (VZ-027): who a post's author is, and where that character's profile is.
+ * motethansen.com uses it for one thing only (MH-059): on a post page signed by Molly, Tilda or Chef Nova the byline shows `show` as
+ * plain text, with no link and no picture (THEMES.motethansen.bylineCharacters in blog.js).
  *
  * This is a COPY of a few fields of the shared notes' characters.json (version 3, updated 2026-12-26); the full file, the pictures and the
  * profile pages live in the vizneowebsite repo (src/data/characters.json, /ai-team/<slug>). When the file changes, change this list too:
@@ -8,10 +10,10 @@
  *   slug    the profile is /ai-team/<slug>; the picture is https://cdn.vizneo.com/ai-team/<slug>/avatar-v1.webp (the "urls" in characters.json)
  *   name    matches post.v2 authorship.name for a post of kind "bot"
  *   labels  match a post.v1 author_label exactly (a v1 post has no authorship)
- *   show    the label shown next to the picture (the version without alcohol for Chef Nova: vizneo.com has visitors in Thailand)
+ *   show    the label shown in the byline (the version without alcohol for Chef Nova: vizneo.com has visitors in Thailand; motethansen.com shows the same)
  *   alt     the picture's alt text
  *
- * Everything here is ours. The link, the picture and the label shown come only from this list, never from a post.
+ * Everything here is ours. A character's link, picture and label shown come only from this list, never from a post.
  */
 export const AI_TEAM = [
   { slug: "juno", name: "Juno", show: "Juno, AI orchestrator", labels: ["Juno, AI orchestrator"], alt: "Juno, AI orchestrator: cartoon portrait of a woman with cropped silver hair in a navy coat" },
@@ -42,7 +44,7 @@ const BY_SLUG = new Map(AI_TEAM.map(c => [c.slug, c]));
 export const characterBySlug = slug => (typeof slug === "string" ? BY_SLUG.get(slug) ?? null : null);
 
 /**
- * The character who signed a post, or null. Rules (docs/bot-blog.md section 14):
+ * The character who signed a post, or null. Rules (docs/bot-blog.md section 15):
  *   post.v2, authorship.kind "bot":  authorship.name equals the character's name
  *   post.v1 (no authorship):         author_label equals one of the character's labels, exactly
  *   an owner post, or no match:      null. Never guessed.
