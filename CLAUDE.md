@@ -76,7 +76,7 @@ Install the dependencies first (Node 22.13 or later is required):
 ```bash
 (cd workers/articles && npm install)
 npm install -g wrangler
-python3 -m pip install pytest
+python3 -m pip install pytest jsonschema
 ```
 Every pull request must include the script's `ci:` result lines in its description. Mutation-check new tests of security rules.
 

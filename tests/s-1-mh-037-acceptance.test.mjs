@@ -317,6 +317,36 @@ test('AC2: exits non-zero when required Python tooling (python3/pytest) is missi
   }
 });
 
+test('AC2: exits 1 and names jsonschema when the Python module is not importable', async () => {
+  const dir = makeSandbox({
+    nodeTests: { 'tests/ok.test.mjs': nodeTestRecording('tests/ok.test.mjs') },
+    pyTests: { 'scripts/test_ok.py': pyTestRecording('scripts/test_ok.py') },
+  });
+  // A python3 that cannot import jsonschema, whatever this machine has installed.
+  const realPython = execFileSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim();
+  const binDir = mkdtempSync(path.join(os.tmpdir(), 'mh037-bin-'));
+  writeFileSync(
+    path.join(binDir, 'python3'),
+    `#!/bin/sh\ncase "$*" in\n  *jsonschema*) exit 1 ;;\nesac\nexec "${realPython}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  try {
+    const res = await runCi(dir, {
+      env: {
+        PATH: `${binDir}${path.delimiter}${process.env.PATH || '/usr/bin:/bin'}`,
+        HOME: process.env.HOME || os.homedir(),
+        TMPDIR: process.env.TMPDIR || os.tmpdir(),
+      },
+    });
+    assert.equal(res.code, 1, `expected exit 1\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    assert.match(res.stdout, /^Missing tool: jsonschema \(/m);
+    assert.doesNotMatch(res.stdout, /^Missing tool: pytest /m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(binDir, { recursive: true, force: true });
+  }
+});
+
 test('AC2: exits 1 and names wrangler when it is missing', async () => {
   // No linked node_modules: ci.sh would find a locally installed wrangler there.
   const dir = makeSandbox({

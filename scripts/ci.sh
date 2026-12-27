@@ -7,7 +7,7 @@
 #   Node 22.13 or later
 #   npm install -g wrangler
 #   (cd workers/articles && npm install)
-#   python3 -m pip install pytest
+#   python3 -m pip install pytest jsonschema
 #
 # Ends with one "ci:" result line per suite and one overall line.
 # Exit status is 0 only if both suites ran and passed.
@@ -54,6 +54,11 @@ fi
 if ! python3 -c 'import pytest' >/dev/null 2>&1; then
   missing "pytest" "python3 -m pip install pytest"
   python_missing="${python_missing:+$python_missing, }pytest"
+fi
+# Some tests importorskip it, so without it they would be skipped and still pass.
+if ! python3 -c 'import jsonschema' >/dev/null 2>&1; then
+  missing "jsonschema" "python3 -m pip install jsonschema"
+  python_missing="${python_missing:+$python_missing, }jsonschema"
 fi
 
 log=$(mktemp "${TMPDIR:-/tmp}/ci-log.XXXXXX") || exit 1
