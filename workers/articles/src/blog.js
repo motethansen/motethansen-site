@@ -191,6 +191,9 @@ const THEMES = {
     read: "Read the post",
     back: "← Bot blog",
     notFoundText: 'That page does not exist. <a href="/blog">Back to the bot blog</a>',
+    // MH-059: on a post page only, a post signed by one of these characters shows that character's roster label in place of
+    // authorLabel, as plain text. Deliberately not `team`: no link, no picture, no team block, no author endpoint, no change to the list.
+    bylineCharacters: ["molly", "tilda", "chef-nova"],
     authorLabel: AUTHOR_LABEL,
     disclaimer: DISCLAIMER,
     ownerDisclaimerFallback: DISCLAIMER,
@@ -420,16 +423,25 @@ async function servePost(env, t, site, rawSlug) {
   return moved ? redirect(t, slugHref(moved.slug)) : notFound(t);
 }
 
+// The plain-text author of an AI post on a site without the team (MH-059). characterOf() searches the whole roster, so the theme's
+// own list restricts which characters are named.
+function namedAuthor(t, p) {
+  const c = t.bylineCharacters ? characterOf(p) : null;
+  return c && t.bylineCharacters.includes(c.slug) ? c.show : t.authorLabel;
+}
+
 // post.v2 rendering rule (molbot docs/post-contract.md): an owner post shows its author label and no AI badge, plus the optional editor
-// line when molbot sent one. Every other post (bot, v1) shows this site's own AI label and author label.
+// line when molbot sent one. Every other post (bot, v1) shows this site's own AI label and then the author:
+//   vizneo.com (t.team):   the signing character's picture and profile link, or this site's own author label (authorHtml).
+//   motethansen.com:       the roster label of Molly, Tilda or Chef Nova as plain text when characterOf() finds one of them
+//                          (t.bylineCharacters, MH-059); for anyone else this site's own author label. Never the post's own text.
 function bylineHtml(t, p) {
   const date = p.first_published_at ? `<time datetime="${new Date(p.first_published_at * 1000).toISOString()}">${esc(dateLong(p.first_published_at))}</time>` : "";
   if (p.src_authorship_kind === "owner") {
     const editor = p.src_editor_label ? `<span class="editor-label">${esc(p.src_editor_label)}</span>` : "";
     return `<p class="article__meta bb-byline"><span class="author-label">${esc(p.src_author_label)}</span>${editor}${date}</p>`;
   }
-  // vizneo.com: the signing character's picture and profile link, or the post's own label as plain text (authorHtml).
-  const author = t.team ? authorHtml(t, p) : `<span class="author-label">${esc(t.authorLabel)}</span>`;
+  const author = t.team ? authorHtml(t, p) : `<span class="author-label">${esc(namedAuthor(t, p))}</span>`;
   return `<p class="article__meta bb-byline"><span class="ai-label">${esc(AI_LABEL)}</span>${author}${date}</p>`;
 }
 
