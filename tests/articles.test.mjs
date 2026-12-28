@@ -317,7 +317,7 @@ test("the import endpoint needs a session and rejects bad hosts", async () => {
   assert.equal((await call(env, "/api/admin/media/import", { method: "POST", cookie, body: {} })).status, 400);
 });
 
-// ---------- linked-out entries pushed by the mac-mini (Substack) ----------
+// ---------- linked-out entries pushed by the sync job (Substack) ----------
 const TOKEN = "ingest-token-for-tests-0123456789";
 const push = (env, body, { token = TOKEN, method = "POST" } = {}) =>
   route(new Request(ORIGIN + "/api/ingest/external", {
