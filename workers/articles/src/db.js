@@ -6,7 +6,7 @@ const COLS_FULL = COLS_LIST + ", body_md";
 const parse = r => r && { ...r, tags: JSON.parse(r.tags || "[]"), sites: JSON.parse(r.sites || "[]") };
 
 // external: false = only articles written here, true = only linked-out ones (Substack, LinkedIn), null = both
-async function selectArticles(db, { status = null, site = null, q = null, external = null }, limit) {
+async function selectArticles(db, { status = null, site = null, q = null, external = null }, limit, offset = 0) {
   const like = q ? `%${String(q).replace(/[%_]/g, m => "\\" + m)}%` : null;
   const { results } = await db.prepare(
     `SELECT ${COLS_LIST} FROM articles
@@ -18,15 +18,15 @@ async function selectArticles(db, { status = null, site = null, q = null, extern
               SELECT 1 FROM articles n WHERE n.external_url IS NULL AND n.status = 'published' AND n.origin_url IS NOT NULL
                  AND rtrim(n.origin_url, '/') = rtrim(articles.external_url, '/')))
       ORDER BY COALESCE(published_at, created_at) DESC, created_at DESC, id
-      ${limit === null ? "" : "LIMIT ?"}`,
+      ${limit === null ? "" : "LIMIT ? OFFSET ?"}`,
   ).bind(status, status, site, site, like, like, external === null ? null : +external, external === null ? null : +external,
-    ...(limit === null ? [] : [limit])).all();
+    ...(limit === null ? [] : [limit, offset])).all();
   return results.map(parse);
 }
 
-/** The bounded list: 100 rows unless asked otherwise, never more than 500. */
-export async function listArticles(db, { limit = 100, ...filters } = {}) {
-  return selectArticles(db, filters, Math.min(limit, 500));
+/** The bounded list: 100 rows unless asked otherwise, never more than 500; `offset` skips that many first. */
+export async function listArticles(db, { limit = 100, offset = 0, ...filters } = {}) {
+  return selectArticles(db, filters, Math.min(limit, 500), offset);
 }
 
 /** Every published article of one site, newest first, in one query with no row cap. Only for the public lists. */
