@@ -147,7 +147,12 @@
           return;
         }
         apply();
-        search.addEventListener('input', apply);
+        // Redrawing 1,000 cards takes a few hundred ms, so wait for a pause in typing.
+        let timer;
+        search.addEventListener('input', () => {
+          clearTimeout(timer);
+          timer = setTimeout(apply, 200);
+        });
       } catch (e) {
         grid.innerHTML = '<p class="placeholder__text" role="alert">Could not load articles. Please reload the page to try again.</p>';
       }
