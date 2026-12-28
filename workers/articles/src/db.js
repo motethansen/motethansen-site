@@ -6,7 +6,7 @@ const COLS_FULL = COLS_LIST + ", body_md";
 const parse = r => r && { ...r, tags: JSON.parse(r.tags || "[]"), sites: JSON.parse(r.sites || "[]") };
 
 // external: false = only articles written here, true = only linked-out ones (Substack, LinkedIn), null = both
-export async function listArticles(db, { status = null, site = null, q = null, limit = 100, external = null } = {}) {
+async function selectArticles(db, { status = null, site = null, q = null, external = null }, limit) {
   const like = q ? `%${String(q).replace(/[%_]/g, m => "\\" + m)}%` : null;
   const { results } = await db.prepare(
     `SELECT ${COLS_LIST} FROM articles
@@ -17,10 +17,35 @@ export async function listArticles(db, { status = null, site = null, q = null, l
         AND NOT (external_url IS NOT NULL AND EXISTS (          -- a linked-out entry steps aside once its own copy is published here
               SELECT 1 FROM articles n WHERE n.external_url IS NULL AND n.status = 'published' AND n.origin_url IS NOT NULL
                  AND rtrim(n.origin_url, '/') = rtrim(articles.external_url, '/')))
-      ORDER BY COALESCE(published_at, created_at) DESC, created_at DESC
-      LIMIT ?`,
-  ).bind(status, status, site, site, like, like, external === null ? null : +external, external === null ? null : +external, Math.min(limit, 500)).all();
+      ORDER BY COALESCE(published_at, created_at) DESC, created_at DESC, id
+      ${limit === null ? "" : "LIMIT ?"}`,
+  ).bind(status, status, site, site, like, like, external === null ? null : +external, external === null ? null : +external,
+    ...(limit === null ? [] : [limit])).all();
   return results.map(parse);
+}
+
+/** The bounded list: 100 rows unless asked otherwise, never more than 500. */
+export async function listArticles(db, { limit = 100, ...filters } = {}) {
+  return selectArticles(db, filters, Math.min(limit, 500));
+}
+
+/** Every published article of one site, newest first, in one query with no row cap. Only for the public lists. */
+export async function listAllPublished(db, site) {
+  return selectArticles(db, { status: "published", site }, null);
+}
+
+/**
+ * The text of every published article written on `site` that lacks a cover or a description, as a Map of id to body_md.
+ * One query selected by conditions, not ids: D1 caps bound parameters at 100 and subrequests per invocation.
+ */
+export async function listCardBodies(db, site) {
+  const { results } = await db.prepare(
+    `SELECT id, body_md FROM articles
+      WHERE status = 'published' AND external_url IS NULL
+        AND EXISTS (SELECT 1 FROM json_each(articles.sites) WHERE value = ?)
+        AND (COALESCE(cover, '') = '' OR description = '')`,
+  ).bind(site).all();
+  return new Map(results.map(r => [r.id, r.body_md]));
 }
 
 export async function getById(db, id) {
