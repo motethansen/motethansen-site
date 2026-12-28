@@ -12,8 +12,8 @@ unset CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_EMAIL
 
 # The Wrangler OAuth session has access to multiple Cloudflare accounts, so
 # non-interactive `wrangler` commands can't auto-select one. Pin it to the
-# account this site lives in (same as workers/articles/wrangler.toml).
-export CLOUDFLARE_ACCOUNT_ID=f999794776f99de37612b4abbfbfc21a
+# account this site lives in: set MOTETHANSEN_CF_ACCOUNT_ID to its id.
+export CLOUDFLARE_ACCOUNT_ID="${MOTETHANSEN_CF_ACCOUNT_ID:?set MOTETHANSEN_CF_ACCOUNT_ID to the Cloudflare account id for this site}"
 
 echo "▶ Deploying the articles service (D1 schema + Worker)..."
 cd "$REPO/workers/articles"

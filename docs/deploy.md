@@ -11,7 +11,8 @@ Bot-blog specifics (secrets, schedule, first import) are in `docs/bot-blog-deplo
 | Articles and bot blog | Worker `motethansen-articles` (D1, R2, KV, cron) | `bash deploy.sh` (`wrangler deploy`) | Workers Builds on the existing Worker (section A) |
 | D1 schema | database `motethansen-articles` | `bash deploy.sh` (`wrangler d1 migrations apply ... --remote`) | **never automatic** (rule below) |
 
-`bash deploy.sh` always works and stays the fallback. Run it from a clean `main`.
+`bash deploy.sh` always works and stays the fallback. Run it from a clean `main`, with `MOTETHANSEN_CF_ACCOUNT_ID` set to the
+Cloudflare account id for this site (the script stops at once without it).
 
 ## The rule that keeps automatic deploys safe: migrations first
 

@@ -10,10 +10,10 @@ test("both sources pulled recently and the service up is up", () => {
   assert.equal(h.status, "up"); assert.deepEqual(h.errors, []); assert.equal(h.component, "motethansen-site");
   assert.deepEqual(Object.keys(h.checks).sort(), ["articles_service", "sync_ulw-substack", "sync_va-substack"]);
 });
-test("a source not pulled for over an hour is degraded and names it and the job to look at", () => {
+test("a source not pulled for over an hour is degraded with a generic message naming only the source", () => {
   const h = computeHealth({ ...fresh, "va-substack": { ts: NOW - SYNC_MAX_AGE_S - 60, seen: 18 } }, true, NOW);
   assert.equal(h.status, "degraded"); assert.equal(h.checks["sync_va-substack"], false);
-  assert.match(h.errors[0], /va-substack last pulled 61 min ago .*thinkpad/);
+  assert.deepEqual(h.errors, ["Substack sync is stale: va-substack last pulled 61 min ago"]);
 });
 test("exactly at the limit is still fine; a few missed 10-minute runs are fine", () => {
   assert.equal(computeHealth({ ...fresh, "va-substack": { ts: NOW - SYNC_MAX_AGE_S, seen: 1 } }, true, NOW).status, "up");
@@ -21,7 +21,7 @@ test("exactly at the limit is still fine; a few missed 10-minute runs are fine",
 });
 test("a source never pulled is degraded", () => {
   const h = computeHealth({ ...fresh, "ulw-substack": null }, true, NOW);
-  assert.equal(h.status, "degraded"); assert.match(h.errors[0], /ulw-substack has never been pulled/);
+  assert.equal(h.status, "degraded"); assert.deepEqual(h.errors, ["Substack sync is stale: ulw-substack has never been pulled"]);
 });
 test("the articles service being down is degraded even when the pulls are fresh", () => {
   const h = computeHealth(fresh, false, NOW);

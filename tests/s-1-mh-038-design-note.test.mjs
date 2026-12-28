@@ -12,6 +12,16 @@ const DOC_PATH = path.join(REPO_ROOT, "docs", "bot-blog.md");
 const EXPECTED_POST_V1_SHA256 =
   "0eb68370e33dc2fc3a44bdc3d07e450ee25ff8f9cd3474fe47a0cc3e481496b1";
 
+// The KV and D1 ids, read from the config files that are their one home.
+function resourceIds() {
+  const ids = ["wrangler.toml", "workers/articles/wrangler.toml"].flatMap((file) =>
+    [...fs.readFileSync(path.join(REPO_ROOT, file), "utf8").matchAll(/^\s*(?:id|database_id)\s*=\s*"([^"]+)"/gm)]
+      .map((match) => match[1].toLowerCase())
+  );
+  assert.ok(ids.length >= 2, "expected KV and D1 ids in the wrangler config");
+  return ids;
+}
+
 function readDoc() {
   return fs.readFileSync(DOC_PATH, "utf8");
 }
@@ -354,11 +364,9 @@ test("AC-7: contains no secret, bucket name, endpoint, or machine detail", () =>
     /(?:SECRET_ACCESS_KEY|ACCESS_KEY_ID|API_KEY|INGEST_TOKEN|PASSWORD)\s*[:=]\s*["']?[A-Za-z0-9/+=_-]{16,}/,
     "must not contain hardcoded secret values"
   );
-  assert.doesNotMatch(
-    doc,
-    /\b1b97cac1e10d4bcaaa1bef301a86af26\b|\b91461182-5c81-43f5-9871-e6111c1a3e9a\b/i,
-    "must not contain Cloudflare KV/D1 resource IDs"
-  );
+  for (const id of resourceIds()) {
+    assert.ok(!doc.toLowerCase().includes(id), "must not contain Cloudflare KV/D1 resource IDs");
+  }
 
   // No bucket names
   assert.doesNotMatch(

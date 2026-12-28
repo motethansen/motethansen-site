@@ -1,7 +1,7 @@
 /**
  * Pure health computation for GET /api/health (Vantage component-health contract, Mode B).
  *
- * The site makes no request to Substack. The thinkpad pulls both publications hourly and pushes them into the
+ * The site makes no request to Substack. A scheduled job outside the site pulls both publications and pushes them into the
  * article store; the store records when each source last synced (`external-sync-v1:<source>` in KV). Health is therefore
  * "did that job run recently, and does the articles service answer", never a live probe of a third party.
  */
@@ -27,10 +27,10 @@ export function computeHealth(syncs, serviceUp, nowS) {
   if (!serviceUp) degrade("the articles service did not answer");
   for (const id of SYNC_SOURCES) {
     const rec = syncs[id];
-    if (!rec) { checks[`sync_${id}`] = false; degrade(`${id} has never been pulled (thinkpad substack-sync.timer)`); continue; }
+    if (!rec) { checks[`sync_${id}`] = false; degrade(`Substack sync is stale: ${id} has never been pulled`); continue; }
     const age = nowS - rec.ts;
     checks[`sync_${id}`] = age <= SYNC_MAX_AGE_S;
-    if (age > SYNC_MAX_AGE_S) degrade(`${id} last pulled ${ago(age)} ago (runs every 10 min on the thinkpad)`);
+    if (age > SYNC_MAX_AGE_S) degrade(`Substack sync is stale: ${id} last pulled ${ago(age)} ago`);
   }
   return { component: "motethansen-site", status, ts: nowS, checks, errors };
 }

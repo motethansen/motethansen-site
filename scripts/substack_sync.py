@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pull the two Substack publications and push them to the site (stdlib only, Python 3.9+).
 
-Runs hourly on the mac-mini. Substack answers Cloudflare's addresses with HTTP 429 (sometimes for a day), so the
+Runs as a scheduled job outside Cloudflare. Substack answers Cloudflare's addresses with HTTP 429 (sometimes for a day), so the
 site cannot fetch the feeds itself; a home connection can. The feeds are read here and pushed to
 POST https://motethansen.com/api/ingest/external, which upserts them into the article store (matching on the post
 address, so re-running is harmless and nothing is ever deleted).
