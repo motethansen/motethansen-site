@@ -68,17 +68,63 @@ test("drafts, other sites and a linked-out entry with a published local copy are
   assert.deepEqual(await pageSlugs(env), all);
 });
 
-test("/writing uses as many queries for 501 articles as for 10", async () => {
-  const queries = async count => {
-    const env = makeEnv();
-    seed(env, count);
-    const { prepare } = env.DB;
-    let n = 0;
-    env.DB.prepare = sql => { n++; return prepare(sql); };
-    assert.equal((await get(env, "/writing")).status, 200);
-    return n;
-  };
-  assert.equal(await queries(501), await queries(10));
+/**
+ * Seeds `count` articles of which every second one (and always the oldest) is written here without a cover and a description,
+ * so both can only come from its text.
+ */
+function seedBare(env, count) {
+  seed(env, count);
+  const bare = Array.from({ length: count }, (_, i) => i).filter(i => i % 2 === 0 || i === count - 1).map(pad);
+  const update = env.DB.raw.prepare("UPDATE articles SET cover = NULL, description = '', body_md = ? WHERE id = ?");
+  for (const key of bare) update.run(`Opening words of ${key}. ![pic](https://example.com/body-${key}.png)`, `id-${key}`);
+  return bare;
+}
+
+async function countQueries(env, path) {
+  const { prepare } = env.DB;
+  let n = 0;
+  env.DB.prepare = sql => { n++; return prepare(sql); };
+  assert.equal((await get(env, path)).status, 200);
+  env.DB.prepare = prepare;
+  return n;
+}
+
+for (const [path, expected] of [["/writing", 2], ["/writing/index.json", 1]]) {
+  test(`${path} takes ${expected} queries for 10 articles and for 501`, async () => {
+    for (const count of [10, 501]) {
+      const env = makeEnv();
+      const bare = seedBare(env, count);
+      if (count === 501) assert.ok(bare.length > 100);
+      assert.equal(await countQueries(env, path), expected, `${count} articles`);
+    }
+  });
+}
+
+test("a cover and description still come from the text, including for the oldest article", async () => {
+  const env = makeEnv();
+  const bare = seedBare(env, 501);
+  assert.equal(bare.at(-1), pad(500));
+  const page = await (await get(env, "/writing")).text();
+  for (const key of bare) {
+    assert.ok(page.includes(`src="https://example.com/body-${key}.png"`), key);
+    assert.ok(page.includes(`<p class="card__brief">Opening words of ${key}.</p>`), key);
+  }
+});
+
+test("only the texts a card needs are read: this site's published local articles lacking a cover or a description", async () => {
+  const env = makeEnv();
+  for (const key of ["complete", "no-cover", "empty-cover", "no-description", "draft", "other-site", "linked"]) {
+    add(env, key, {
+      status: key === "draft" ? "draft" : "published",
+      sites: key === "other-site" ? ["motethansen"] : ["vizneo"],
+      external: key === "linked" ? "https://example.com/p/linked" : null,
+    });
+  }
+  env.DB.raw.exec(`UPDATE articles SET cover = NULL WHERE id IN ('id-no-cover', 'id-draft', 'id-other-site', 'id-linked');
+    UPDATE articles SET cover = '' WHERE id = 'id-empty-cover';
+    UPDATE articles SET description = '' WHERE id = 'id-no-description'`);
+  const bodies = await store.listCardBodies(env.DB, "vizneo");
+  assert.deepEqual([...bodies.keys()].sort(), ["id-empty-cover", "id-no-cover", "id-no-description"]);
 });
 
 test("RSS still returns 30, and listArticles keeps its default of 100 and maximum of 500", async () => {

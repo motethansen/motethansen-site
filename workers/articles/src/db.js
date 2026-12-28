@@ -34,6 +34,20 @@ export async function listAllPublished(db, site) {
   return selectArticles(db, { status: "published", site }, null);
 }
 
+/**
+ * The text of every published article written on `site` that lacks a cover or a description, as a Map of id to body_md.
+ * One query selected by conditions, not ids: D1 caps bound parameters at 100 and subrequests per invocation.
+ */
+export async function listCardBodies(db, site) {
+  const { results } = await db.prepare(
+    `SELECT id, body_md FROM articles
+      WHERE status = 'published' AND external_url IS NULL
+        AND EXISTS (SELECT 1 FROM json_each(articles.sites) WHERE value = ?)
+        AND (COALESCE(cover, '') = '' OR description = '')`,
+  ).bind(site).all();
+  return new Map(results.map(r => [r.id, r.body_md]));
+}
+
 export async function getById(db, id) {
   return parse(await db.prepare(`SELECT ${COLS_FULL} FROM articles WHERE id = ?`).bind(id).first());
 }

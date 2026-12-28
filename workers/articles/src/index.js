@@ -87,7 +87,7 @@ export async function route(request, env, deps = {}) {
   if (path === "/writing" || path === "/writing/") {
     // motethansen.com keeps its static archive page (its Pages function never forwards this path); other sites render it here.
     const list = await store.listAllPublished(env.DB, site);
-    return html(listPage(site, await toCards(env, list)), 200, { "Cache-Control": "public, max-age=60, s-maxage=120" });
+    return html(listPage(site, await toCards(env, site, list)), 200, { "Cache-Control": "public, max-age=60, s-maxage=120" });
   }
   const m = path.match(/^\/writing\/([a-z0-9][a-z0-9-]{1,98}[a-z0-9])\/?$/);
   if (m) {
@@ -102,17 +102,19 @@ export async function route(request, env, deps = {}) {
  * What each card on the archive shows. Linked-out entries carry their own cover and description. For an article written
  * here, the cover is its cover image or else the first picture in its text, and a missing description becomes the
  * opening words of the text, so every card has something to read.
+ * `list` is any set of published articles of `site`; the texts it needs are read in one query, however long it is.
  */
-async function toCards(env, list) {
-  return Promise.all(list.map(async a => {
+async function toCards(env, site, list) {
+  const bodies = await store.listCardBodies(env.DB, site);
+  return list.map(a => {
     if (a.external_url) return { a, image: a.cover || null, brief: clip(a.description) };
-    const full = (!a.cover || !a.description) ? await store.getById(env.DB, a.id) : null;
+    const body = bodies.get(a.id);
     return {
       a,
-      image: a.cover || firstImage(full?.body_md),
-      brief: clip(a.description || excerpt(full?.body_md || "", 240)),
+      image: a.cover || firstImage(body),
+      brief: clip(a.description || excerpt(body || "", 240)),
     };
-  }));
+  });
 }
 
 /** The editor page and its scripts, served from this Worker's own assets so every site shares one copy. */
