@@ -2,7 +2,7 @@
 
 ## Local test run
 
-Date: 2026-12-22. Machine: local fleet machine. Local tests only; nothing was deployed.
+Date: 2026-12-22. Machine: a development machine. Local tests only; nothing was deployed.
 
 ### `node --test tests/`
 
