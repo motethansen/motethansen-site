@@ -78,6 +78,7 @@ Install the dependencies first (Node 22.13 or later is required):
 npm install -g wrangler
 python3 -m pip install pytest jsonschema
 ```
+A Chromium or Chrome browser is optional; without one the `/admin` browser tests are skipped, with `S5_REQUIRE_BROWSER=1` they fail.
 Every pull request must include the script's `ci:` result lines in its description. Mutation-check new tests of security rules.
 
 UI behaviour needs a real browser:
