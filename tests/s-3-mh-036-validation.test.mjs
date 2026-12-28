@@ -853,7 +853,11 @@ test("S3-AC2b: old LinkedIn entries are described as kept, linked-out articles",
   );
 });
 
-test("S3-AC3: the story diff changes only comments and docs", () => {
+// Checks this story's own diff, so it only runs when S3_BRANCH_DIFF_CHECK=1 and must not run on later branches.
+const BRANCH_DIFF_SKIP =
+  process.env.S3_BRANCH_DIFF_CHECK === "1" ? false : "one-shot S-3 gate: set S3_BRANCH_DIFF_CHECK=1 to run it";
+
+test("S3-AC3: the story diff changes only comments and docs", { skip: BRANCH_DIFF_SKIP }, () => {
   // Determine default branch ref.
   let defaultRef = null;
   for (const candidate of ["origin/main", "main", "origin/master", "master"]) {

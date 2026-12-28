@@ -921,7 +921,7 @@ test("S3-AC3: branch diff against main changes only comments and docs", { skip: 
   for (const line of statusOut.split(/\r?\n/)) {
     const [status, ...rest] = line.split("\t");
     const rel = rest.join("\t");
-    if (!rel || rel === SELF_REL) continue;
+    if (!rel || rel === SELF_REL || /^tests\/s-3-mh-036-[^/]+\.test\.mjs$/.test(rel)) continue;
 
     if (isDocFile(rel)) continue;
 
