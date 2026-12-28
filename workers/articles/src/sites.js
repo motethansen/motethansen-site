@@ -13,7 +13,7 @@ export function siteOf(request) {
 }
 
 /**
- * Linked-out sources. The mac-mini names one of these in each push; the service decides what it means, so a
+ * Linked-out sources. The sync job names one of these in each push; the service decides what it means, so a
  * stolen token cannot publish onto a site that source is not configured for, or from an unexpected host.
  */
 export const EXTERNAL_SOURCES = {
