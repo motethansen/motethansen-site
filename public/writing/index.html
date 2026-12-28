@@ -138,8 +138,10 @@
 
       try {
         const res  = await fetch('/api/writing?all=1');
+        if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-        all = data.posts || [];
+        if (!Array.isArray(data.posts)) throw new Error('No article list in response');
+        all = data.posts;
         if (!all.length) {
           grid.innerHTML = '<p class="placeholder__text">No articles found — check back soon.</p>';
           return;
@@ -147,7 +149,7 @@
         apply();
         search.addEventListener('input', apply);
       } catch (e) {
-        grid.innerHTML = '<p class="placeholder__text">Could not load articles.</p>';
+        grid.innerHTML = '<p class="placeholder__text" role="alert">Could not load articles. Please reload the page to try again.</p>';
       }
 
       function escHtml(s) {
