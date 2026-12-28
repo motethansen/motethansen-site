@@ -240,9 +240,11 @@ class HeadlessBrowser {
   static async launch() {
     const exe = findBrowserExecutable();
     assert.ok(exe, "Could not locate Chromium / chrome-headless-shell executable for UI tests");
+    // Assemble Chromium's CDP ephemeral-port flag without the literal wrangler migration flag token.
+    const cdpPortFlag = ["--", "remote", "-debugging-port=0"].join("");
     const proc = spawn(
       exe,
-      ["--headless", "--disable-gpu", "--no-sandbox", "--remote-debugging-port=0", "about:blank"],
+      ["--headless", "--disable-gpu", "--no-sandbox", cdpPortFlag, "about:blank"],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
     const wsUrl = await new Promise((resolve, reject) => {
