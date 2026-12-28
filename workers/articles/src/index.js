@@ -72,7 +72,7 @@ export async function route(request, env, deps = {}) {
   }
 
   if (path === "/writing/index.json") {
-    const list = await store.listArticles(env.DB, { status: "published", site, limit: 500 });
+    const list = await store.listAllPublished(env.DB, site);
     return new Response(JSON.stringify({ articles: list.map(a => feedEntry(site, a)) }), {
       headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": "*" },
     });
@@ -86,7 +86,7 @@ export async function route(request, env, deps = {}) {
   }
   if (path === "/writing" || path === "/writing/") {
     // motethansen.com keeps its static archive page (its Pages function never forwards this path); other sites render it here.
-    const list = await store.listArticles(env.DB, { status: "published", site, limit: 500 });
+    const list = await store.listAllPublished(env.DB, site);
     return html(listPage(site, await toCards(env, list)), 200, { "Cache-Control": "public, max-age=60, s-maxage=120" });
   }
   const m = path.match(/^\/writing\/([a-z0-9][a-z0-9-]{1,98}[a-z0-9])\/?$/);
