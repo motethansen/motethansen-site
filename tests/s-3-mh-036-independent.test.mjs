@@ -906,7 +906,11 @@ test("S3-AC3: comment-stripping detectors catch real code/string changes (mutati
   );
 });
 
-test("S3-AC3: branch diff against main changes only comments and docs", () => {
+// Checks this story's own branch diff, so it only runs when S3_BRANCH_DIFF_CHECK=1 (the validator sets it); it must not run on later branches.
+const BRANCH_DIFF_SKIP =
+  process.env.S3_BRANCH_DIFF_CHECK === "1" ? false : "one-shot S-3 gate: set S3_BRANCH_DIFF_CHECK=1 to run it";
+
+test("S3-AC3: branch diff against main changes only comments and docs", { skip: BRANCH_DIFF_SKIP }, () => {
   const base = findBaseRef();
   assert.ok(base, "Could not locate origin/main or main merge-base");
 
