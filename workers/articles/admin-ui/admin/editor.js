@@ -43,19 +43,22 @@ export function initEditor({ api, show }) {
   const getSites = () => [...document.querySelectorAll("#sites input:checked")].map(cb => cb.value);
 
   // ---------- list ----------
-  async function refreshList() {
-    say("list-msg", "");
-    const r = await api("/api/admin/articles" + (filter ? `?status=${filter}` : ""));
-    const ul = $("list");
-    ul.replaceChildren();
-    if (!r.ok) { say("list-msg", r.data.error || "Could not load articles."); return; }
-    if (!r.data.articles.length) {
-      const li = document.createElement("li");
-      li.textContent = "Nothing here yet. Press “New article”.";
-      ul.append(li);
-      return;
-    }
-    for (const a of r.data.articles) {
+  let listSeq = 0;             // bumped by every reload; an answer carrying an older number is ignored
+  let listPage = 1;            // last page shown
+  let shownIds = new Set();    // offset paging can repeat a row if articles change between requests
+  const more = $("more");
+
+  const listUrl = page => {
+    const q = new URLSearchParams();
+    if (filter) q.set("status", filter);
+    if (page > 1) q.set("page", page);
+    return "/api/admin/articles" + (q.size ? `?${q}` : "");
+  };
+
+  function appendRows(articles) {
+    for (const a of articles) {
+      if (shownIds.has(a.id)) continue;
+      shownIds.add(a.id);
       const li = document.createElement("li");
       const t = Object.assign(document.createElement("span"), { className: "t", textContent: a.title });
       const chip = Object.assign(document.createElement("span"), { className: "chip " + a.status, textContent: a.status });
@@ -63,9 +66,50 @@ export function initEditor({ api, show }) {
       const d = Object.assign(document.createElement("span"), { className: "d", textContent: fmtDate(a.published_at || a.created_at) });
       li.append(t, sites, chip, d);
       li.addEventListener("click", () => openArticle(a.id));
-      ul.append(li);
+      $("list").append(li);
     }
   }
+
+  // One page of the current tab, or null if the answer is stale. A network failure reads like any other failed request.
+  async function fetchPage(page) {
+    const seq = listSeq;
+    const r = await api(listUrl(page)).catch(() => ({ ok: false, data: {} }));
+    return seq === listSeq ? r : null;
+  }
+
+  async function refreshList() {
+    listSeq++;
+    listPage = 1;
+    shownIds = new Set();
+    say("list-msg", "");
+    $("list").replaceChildren();
+    more.hidden = true;
+    more.disabled = false;     // a request still in flight is now stale and will not touch the button
+    const r = await fetchPage(1);
+    if (!r) return;
+    if (!r.ok) { say("list-msg", r.data.error || "Could not load articles."); return; }
+    if (!r.data.articles.length) {
+      const li = document.createElement("li");
+      li.textContent = "Nothing here yet. Press “New article”.";
+      $("list").append(li);
+      return;
+    }
+    appendRows(r.data.articles);
+    more.hidden = !r.data.hasMore;
+  }
+
+  more.addEventListener("click", async () => {
+    if (more.disabled) return;
+    more.disabled = true;
+    say("list-msg", "");
+    const r = await fetchPage(listPage + 1);
+    if (!r) return;
+    more.disabled = false;
+    if (!r.ok) { say("list-msg", r.data.error || "Could not load more articles."); return; }
+    listPage++;
+    appendRows(r.data.articles);
+    more.hidden = !r.data.hasMore;
+  });
 
   document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => {
     document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
