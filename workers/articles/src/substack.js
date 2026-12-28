@@ -5,7 +5,7 @@
  * browser cannot read it either (no CORS). So this tries once, server-side, and falls back gracefully:
  *   - Substack answers 200      -> full details (title, description, image, date) from the page's og: tags
  *   - Substack says 404         -> refuse: there is no such post
- *   - blocked / error / timeout -> list the post now with a title made from its address; the hourly pull (substack_sync.py)
+ *   - blocked / error / timeout -> list the post now with a title made from its address; the pull every 10 minutes (substack_sync.py)
  *                                  replaces it with the real details, because both use the same address as the key
  */
 import { EXTERNAL_SOURCES } from "./sites.js";

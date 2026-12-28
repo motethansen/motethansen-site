@@ -4,8 +4,9 @@
  *
  *   ?all=1   the full list (the /writing archive page); default is the newest 9 (the home page)
  *
- * The store is filled by /admin and by the hourly Substack pull (scripts/substack_sync.py), so this
- * function makes no request to Substack or LinkedIn. Response: { posts, total }.
+ * The store is filled by /admin and by the Substack pull every 10 minutes (scripts/substack_sync.py), and keeps
+ * the old LinkedIn articles as linked-out entries, so this function makes no request to Substack or LinkedIn.
+ * Response: { posts, total }.
  */
 const HOME_LIMIT = 9;
 

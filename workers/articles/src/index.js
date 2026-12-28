@@ -131,7 +131,7 @@ async function adminUi(request, env) {
 
 /**
  * POST /api/ingest/external  (Authorization: Bearer <INGEST_TOKEN>)
- * { source: "va-substack", entries: [{ url, title, date, description, image }] } — pushed hourly by the sync job, which can
+ * { source: "va-substack", entries: [{ url, title, date, description, image }] } — pushed every 10 minutes by the sync job, which can
  * read Substack when Cloudflare cannot (Substack answers Cloudflare's IPs with HTTP 429). Upserts by address; never deletes.
  */
 async function ingest(request, env, method) {

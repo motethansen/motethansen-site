@@ -13,8 +13,10 @@ export function siteOf(request) {
 }
 
 /**
- * Linked-out sources. The sync job names one of these in each push; the service decides what it means, so a
+ * Linked-out sources. Each push names one of these; the service decides what it means, so a
  * stolen token cannot publish onto a site that source is not configured for, or from an unexpected host.
+ * The sync job pushes the two Substack sources. LinkedIn is not synced: `linkedin-legacy` is for the old
+ * articles, kept as linked-out entries.
  */
 export const EXTERNAL_SOURCES = {
   "va-substack": { platform: "Substack", source: "Vizneo Academy", sites: ["motethansen", "vizneo"], host: /^vizneoacademy\.substack\.com$/ },
