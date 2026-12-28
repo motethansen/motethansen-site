@@ -12,7 +12,9 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const NAMES = [["mac", "mini"], ["mac", "book"], ["think", "pad"], ["wd", "ubuntu"]];
-const NAME = new RegExp(`\\b(?:${NAMES.map((parts) => parts.join("[-_ ]?")).join("|")})\\b`, "i");
+// Only a letter or digit on either side hides a name; "_" does not, so config keys are caught.
+const ALTERNATIVES = NAMES.map((parts) => parts.join("[-_ ]?")).join("|");
+const NAME = new RegExp(`(?<![A-Za-z0-9])(?:${ALTERNATIVES})(?![A-Za-z0-9])`, "i");
 // Not part of a longer digit or dotted run (browser builds, five-part versions).
 const IPV4 = /(?<!\d)(?<!\d\.)\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)/g;
 
@@ -78,6 +80,16 @@ test("no tracked file holds an IPv4 address", () => {
     ),
   );
   assert.ok(found.length === 0, report("IPv4 address", found));
+});
+
+test("the name pattern catches underscore-joined names but not letters inside a word", () => {
+  for (const parts of NAMES) {
+    for (const name of [parts.join(""), parts.join("-"), parts.join("_").toUpperCase()]) {
+      assert.ok(NAME.test(`HOST_${name}`), "name preceded by HOST_");
+      assert.ok(NAME.test(`${name}_host`), "name followed by _host");
+      assert.ok(!NAME.test(`un${name}ish`), "letters inside a longer word");
+    }
+  }
 });
 
 test("no tracked file holds a machine name", () => {
