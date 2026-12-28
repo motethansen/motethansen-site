@@ -17,6 +17,7 @@ import { articlePage, feedEntry, rssFeed, listPage } from "./templates.js";
 import { siteOf, ENABLED_SITES } from "./sites.js";
 import { blogRoute } from "./blog.js";
 import { botAdminRoute } from "./bot-admin.js";
+import { parsePage, pageWindow, splitPage } from "./paging.js";
 import { timingSafeEqualStr } from "../../../shared/admin-core.js";
 import { runIngest } from "../../../src/botblog/ingest.js";
 
@@ -173,7 +174,9 @@ async function admin(request, env, sub, method, deps = {}) {
   if (sub === "articles" && method === "GET") {
     const u = new URL(request.url);
     const status = ["draft", "published"].includes(u.searchParams.get("status")) ? u.searchParams.get("status") : null;
-    return json({ articles: await store.listArticles(env.DB, { status, q: u.searchParams.get("q") || null, external: false }) });
+    const rows = await store.listArticles(env.DB, { status, q: u.searchParams.get("q") || null, external: false,
+      ...pageWindow(parsePage(u.searchParams.get("page"))) });
+    return json(splitPage(rows));
   }
   if (sub === "articles" && method === "POST") {
     const body = await readJson(request);

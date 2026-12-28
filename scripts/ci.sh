@@ -8,6 +8,7 @@
 #   npm install -g wrangler
 #   (cd workers/articles && npm install)
 #   python3 -m pip install pytest jsonschema
+#   Optional: Chromium or Chrome, for the /admin browser tests
 #
 # Ends with one "ci:" result line per suite and one overall line.
 # Exit status is 0 only if both suites ran and passed.
@@ -59,6 +60,30 @@ fi
 if ! python3 -c 'import jsonschema' >/dev/null 2>&1; then
   missing "jsonschema" "python3 -m pip install jsonschema"
   python_missing="${python_missing:+$python_missing, }jsonschema"
+fi
+
+# Optional, never a missing tool. Same search order as
+# tests/s-5-mh-040b-independent.test.mjs; keep the two in step.
+have_browser() {
+  [ -n "$CHROME_PATH" ] && [ -e "$CHROME_PATH" ] && return 0
+  local cache bin
+  for cache in "$HOME/Library/Caches/ms-playwright" "$HOME/.cache/ms-playwright"; do
+    for bin in "$cache"/chromium_headless_shell-*/*/chrome-headless-shell \
+      "$cache"/chromium-*/*/"Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" \
+      "$cache"/chromium-*/*/chrome; do
+      [ -e "$bin" ] && return 0
+    done
+  done
+  for bin in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+    /usr/bin/chromium /usr/bin/google-chrome; do
+    [ -e "$bin" ] && return 0
+  done
+  return 1
+}
+if have_browser; then
+  echo "browser: found"
+else
+  echo "browser: not found (admin UI tests are skipped; set CHROME_PATH or install Chromium)"
 fi
 
 log=$(mktemp "${TMPDIR:-/tmp}/ci-log.XXXXXX") || exit 1
