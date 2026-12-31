@@ -476,6 +476,22 @@ img {
   gap: 0.5rem;
 }
 
+/* Home page project grid. Scoped to #projects: other pages share this file.
+   The id outranks the .cards media rules below, so the breakpoint is set here. */
+#projects .cards {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+#projects .card__link {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 880px) {
+  #projects .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ── Feature grid (ref.team) ──────────────────────── */
 
 .feature-grid {
