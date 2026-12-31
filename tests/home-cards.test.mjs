@@ -24,6 +24,22 @@ for (const [title, domain] of [["Wine Dragons", "winedragons.com"], ["Academic T
   });
 }
 
+test("home page has nine project cards", () => {
+  const section = home.match(/<section id="projects"[\s\S]*?<\/section>/)?.[0] ?? "";
+  assert.equal(section.match(/<a class="card"/g)?.length, 9);
+});
+
+for (const domain of ["n-swarm.com", "budgetcanvas.app", "simagent.trade"]) {
+  test(`home page has a ${domain} card`, () => {
+    const html = card(domain);
+    const open = html.match(/^<a [^>]*>/)[0];
+    assert.ok(open.includes(` href="https://${domain}"`), "href");
+    assert.ok(open.includes(' rel="noopener"'), "rel");
+    assert.ok(open.includes(' target="_blank"'), "target");
+    assert.equal(html.match(/<span class="card__link">([\s\S]*?) <span aria-hidden="true">→<\/span><\/span>/)?.[1], domain);
+  });
+}
+
 test("resume links to winedragons.com", () => {
   const links = [...resume.matchAll(/<a\b[^>]*href="([^"]*winedragons[^"]*)"[^>]*>([\s\S]*?)<\/a>/g)];
   assert.deepEqual(links.map(m => [m[1], m[2]]), [["https://winedragons.com", "winedragons.com →"]]);
