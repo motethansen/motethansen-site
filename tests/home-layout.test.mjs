@@ -156,7 +156,8 @@ async function launch() {
 // Position of every project card, and anything that does not fit inside its card.
 const MEASURE = `(() => [...document.querySelectorAll("#projects .cards > .card")].map((card) => {
   const box = card.getBoundingClientRect();
-  const outside = [...card.querySelectorAll("*")].filter((el) => {
+  // <wbr> is only a break opportunity: it has no box, so its rectangle is all zeros.
+  const outside = [...card.querySelectorAll("*:not(wbr)")].filter((el) => {
     const r = el.getBoundingClientRect();
     return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5;
   }).map((el) => el.className || el.tagName);
