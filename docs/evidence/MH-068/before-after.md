@@ -31,4 +31,43 @@ Without a browser: both tests in the file are skipped with a message naming `CHR
 
 ## After the fix
 
-To be recorded by the task that changes the CSS.
+Recorded 2027-01-01 with the same command: both tests pass (7 of 7 including subtests).
+
+| Width | Before: page scroll width | After |
+|---|---|---|
+| 320, 360px | 551px | no sideways scroll |
+| 641px | 661px | no sideways scroll |
+| 800px | 820px | no sideways scroll |
+| 880, 881px | 900, 901px | no sideways scroll |
+| 960, 1000px | 980, 1020px | no sideways scroll |
+| 1280px | no sideways scroll | no sideways scroll; each contact link on one line |
+
+The project grid still shows one column at 360, 800 and 880px and three at 881 and 1280px.
+
+The change is in `public/style.css` only; the HTML and the snapshot hash are unchanged.
+
+### One difference from the suggested rule
+
+The two `min-width: 0; overflow-wrap: anywhere` rules alone failed the test: all three contact links took two
+lines at 1280px. The label (100px), the gap (32px) and the link (about 193 to 233px) do not fit side by side in
+the fixed 320px contact column; before the fix the links ran past the column's edge. The added
+`#contact .contact-list li { flex-wrap: wrap; ... }` puts each link on its own line under its label.
+
+**Visible change:** above 640px, including wide desktop windows, the contact links now sit under their labels
+instead of beside them.
+
+### Screenshots
+
+Full page: `home-320.jpg`, `home-800.jpg`, `home-881.jpg`, `home-1280.jpg`. Publications at 320px:
+`home-320-publications.jpg`. The publications are invented. "Could not load posts" appears because the
+capture blocks the site's article list.
+
+### Full CI
+
+`S5_REQUIRE_BROWSER=1 bash scripts/ci.sh`, exit code 0:
+
+```
+ci: node pass (files=63 pass=654 fail=0 skipped=1)
+ci: python pass (pass=23 fail=0 skipped=0)
+ci: overall pass (pass=677 fail=0 skipped=1)
+```
