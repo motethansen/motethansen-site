@@ -678,6 +678,9 @@ img {
   gap: 0.3rem;
 }
 
+/* A long DOI or title wraps instead of widening the page (MH-068). */
+#publications-list .pub-item__body { min-width: 0; overflow-wrap: anywhere; }
+
 .pub-item__title {
   font-size: 1rem;
   font-weight: 600;
@@ -1014,6 +1017,11 @@ a.pub-item__title:hover {
 .contact-list a:hover {
   color: var(--color-text);
 }
+
+/* The 320px column cannot hold label and address side by side, so the address drops below its
+   label; one longer than the column wraps instead of widening the page (MH-068). */
+#contact .contact-list li { flex-wrap: wrap; row-gap: 0.25rem; column-gap: 2rem; }
+#contact .contact-list a { min-width: 0; overflow-wrap: anywhere; }
 
 /* ── Footer ────────────────────────────────────────── */
 
