@@ -1,5 +1,5 @@
-// Layout of the home page project grid in a real headless browser.
-// Page-wide horizontal scroll is deliberately not checked here: it is tracked separately (MH-068).
+// Layout of the home page in a real headless browser: the project grid, and no sideways
+// scroll anywhere on the page (MH-068), with the ORCID publications stubbed.
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -171,19 +171,30 @@ const MEASURE = `(() => [...document.querySelectorAll("#projects .cards > .card"
   };
 }))()`;
 
-async function measure(page, url, width) {
-  await page.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
-  const { errorText } = await page.send("Page.navigate", { url: `${url}?w=${width}` });
-  assert.equal(errorText, undefined, "page loads");
-  const ready = `location.search === "?w=${width}" && document.readyState === "complete"`;
-  const deadline = Date.now() + 10000;
-  while (!(await page.send("Runtime.evaluate", { expression: ready, returnByValue: true })).result.value) {
-    assert.ok(Date.now() < deadline, "page finishes loading");
-    await new Promise((resolve) => setTimeout(resolve, 40));
-  }
-  const res = await page.send("Runtime.evaluate", { expression: MEASURE, returnByValue: true });
+async function evaluate(page, expression) {
+  const res = await page.send("Runtime.evaluate", { expression, returnByValue: true });
   assert.equal(res.exceptionDetails, undefined, "measurement script runs");
   return res.result.value;
+}
+
+async function waitFor(page, expression, what) {
+  const deadline = Date.now() + 10000;
+  while (!(await evaluate(page, expression))) {
+    assert.ok(Date.now() < deadline, what);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  }
+}
+
+async function load(page, url, width, search = `?w=${width}`) {
+  await page.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+  const { errorText } = await page.send("Page.navigate", { url: `${url}${search}` });
+  assert.equal(errorText, undefined, "page loads");
+  await waitFor(page, `location.search === "${search}" && document.readyState === "complete"`, "page finishes loading");
+}
+
+async function measure(page, url, width) {
+  await load(page, url, width);
+  return evaluate(page, MEASURE);
 }
 
 // Without a browser the test is skipped; S5_REQUIRE_BROWSER=1 makes it run, and so fail.
@@ -215,4 +226,117 @@ test("home page project grid in a headless browser", { skip }, async (t) => {
       }
     });
   }
+});
+
+// Invented publications, in the shape the page's script reads. The second DOI ends in a long run of
+// wide letters with no break point in it, as some real DOIs and titles have.
+const LONG_DOI = `10.5555/${"mwmwkqzx".repeat(6)}`;
+const work = (title, type, year, journal, doi) => ({
+  "work-summary": [{
+    title: { title: { value: title } },
+    type,
+    "publication-date": { year: { value: year } },
+    "journal-title": { value: journal },
+  }],
+  "external-ids": { "external-id": [{ "external-id-type": "doi", "external-id-value": doi }] },
+});
+const ORCID_WORKS = {
+  group: [
+    work("An invented study of shared city gardens", "journal-article", "2024",
+      "Journal of Invented Examples", "10.5555/example.2024.001"),
+    work("A made-up paper with a very long identifier", "conference-paper", "2023",
+      "Proceedings of Nothing in Particular", LONG_DOI),
+  ],
+};
+
+// Runs before the page's own scripts. Only the ORCID request is answered here (rejected when the
+// address has "orcid=reject"); everything else goes to the real fetch.
+const ORCID_STUB = `(() => {
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (url.hostname !== "pub.orcid.org") return realFetch(input, init);
+    if (location.search.includes("orcid=reject")) return Promise.reject(new TypeError("Failed to fetch"));
+    return Promise.resolve(new Response(${JSON.stringify(JSON.stringify(ORCID_WORKS))}, {
+      headers: { "content-type": "application/json" },
+    }));
+  };
+})();`;
+
+// Page width, every element in the two lists that leaves the window, and the lines each contact link takes.
+const MEASURE_PAGE = `(() => {
+  const describe = (el) => {
+    const r = el.getBoundingClientRect();
+    const name = el.tagName.toLowerCase() + [...el.classList].map((c) => "." + c).join("");
+    const text = el.textContent.trim().replace(/\\s+/g, " ").slice(0, 40);
+    return name + ' "' + text + '" (left ' + r.left.toFixed(1) + ", right " + r.right.toFixed(1) + ")";
+  };
+  const leaves = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.left < -0.5 || r.right > window.innerWidth + 0.5;
+  };
+  const listed = [...document.querySelectorAll("#contact .contact-list *, #publications-list *")];
+  const scrollWidth = document.documentElement.scrollWidth;
+  let outside = listed.filter(leaves);
+  // Sideways scroll caused by something else on the page: name that instead.
+  if (!outside.length && scrollWidth > window.innerWidth) outside = [...document.querySelectorAll("body *")].filter(leaves);
+  return {
+    innerWidth: window.innerWidth,
+    scrollWidth,
+    listed: listed.length,
+    outside: outside.map(describe),
+    links: [...document.querySelectorAll("#contact .contact-list a")].map((a) => {
+      const range = document.createRange();
+      range.selectNodeContents(a);
+      const rects = [...range.getClientRects()].sort((x, y) => x.top - y.top);
+      // A new line starts where a rectangle begins below the middle of the one before it.
+      const lines = rects.filter((r, i) => i === 0 || r.top > rects[i - 1].top + rects[i - 1].height / 2).length;
+      return { text: a.textContent.trim(), lines };
+    }),
+  };
+})()`;
+
+function sidewaysFailures(label, m) {
+  const failures = [];
+  if (m.scrollWidth > m.innerWidth) failures.push(`${label}: page scrolls sideways, scrollWidth ${m.scrollWidth} > ${m.innerWidth}`);
+  for (const el of m.outside) failures.push(`${label}: outside the window: ${el}`);
+  return failures;
+}
+
+test("home page has no sideways scroll in a headless browser", { skip }, async (t) => {
+  const server = await startServer();
+  t.after(() => server.close());
+  const page = await launch();
+  t.after(() => page.close());
+  await page.send("Page.enable");
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: ORCID_STUB });
+
+  // All widths are measured before anything is asserted, so one run reports every failure.
+  const failures = [];
+  for (const width of [320, 360, 641, 800, 880, 881, 960, 1000, 1280]) {
+    await load(page, server.url, width);
+    await waitFor(page, `!!document.querySelector("#publications-list .pub-item")`, "stubbed publications are rendered");
+    const rendered = await evaluate(page, `document.querySelectorAll("#publications-list .pub-item").length`);
+    assert.ok(rendered >= 1, "at least one publication is rendered");
+    const m = await evaluate(page, MEASURE_PAGE);
+    assert.equal(m.innerWidth, width, "window width");
+    assert.equal(m.links.length, 3, "three contact links");
+    failures.push(...sidewaysFailures(`${width}px`, m));
+    if (width === 1280) {
+      for (const link of m.links) {
+        if (link.lines !== 1) failures.push(`${width}px: contact link "${link.text}" takes ${link.lines} lines`);
+      }
+    }
+  }
+
+  // ORCID unreachable: the page's own fallback message, which must fit too.
+  await load(page, server.url, 320, "?w=320&orcid=reject");
+  await waitFor(page, `document.querySelector("#publications-list").textContent.includes("Could not load publications")`,
+    "the fallback message appears");
+  const fallback = await evaluate(page, MEASURE_PAGE);
+  assert.ok(await evaluate(page, `!document.querySelector("#publications-list .pub-item")`), "no publications rendered");
+  assert.ok(fallback.listed > 0, "fallback message was measured");
+  failures.push(...sidewaysFailures("320px, ORCID unreachable", fallback));
+
+  assert.equal(failures.length, 0, `\n${failures.join("\n")}`);
 });
